@@ -3,268 +3,480 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="theme-color" content="#101916" />
+    <meta name="theme-color" content="#f5f4ee" />
+    <meta name="description" content="Play real chess against calibrated Stockfish AI rivals or online opponents, inspect every move with full algebraic and UCI syntax, and save your match history." />
+    <meta property="og:title" content="Knightfall — Play chess. Understand every move." />
+    <meta property="og:description" content="Play real chess against calibrated Stockfish AI rivals or online opponents, inspect every move with full algebraic and UCI syntax, and save your match history." />
     <title>Knightfall — Play chess. Understand every move.</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="styles.css" />
+    <link rel="stylesheet" href="/styles.css" />
+    <script type="importmap">
+      {
+        "imports": {
+          "firebase/app": "https://www.gstatic.com/firebasejs/11.1.0/firebase-app.js",
+          "firebase/auth": "https://www.gstatic.com/firebasejs/11.1.0/firebase-auth.js",
+          "firebase/firestore": "https://www.gstatic.com/firebasejs/11.1.0/firebase-firestore.js",
+          "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+          "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+        }
+      }
+    </script>
   </head>
   <body>
     <div class="page-glow glow-one"></div>
     <div class="page-glow glow-two"></div>
 
     <header class="site-header">
-      <a class="brand" href="#play" aria-label="Knightfall home">
+      <a class="brand" href="/" data-route="home" aria-label="Knightfall home">
         <span class="brand-mark">♞</span>
         <span>Knightfall</span>
       </a>
-      <nav aria-label="Primary navigation">
-        <a href="#play">Play</a>
-        <a href="#review">Analysis</a>
-        <a href="#vision">Vision</a>
+      <nav aria-label="Primary navigation" class="site-nav">
+        <a href="/" class="nav-link active" data-route="home">Home &amp; History</a>
+        <a href="/play" class="nav-link" data-route="play">Play Arena</a>
+        <a href="/analysis" class="nav-link" data-route="analysis">Analysis Studio</a>
       </nav>
       <div class="header-actions">
+        <button id="googleAuthButton" class="auth-button" type="button" aria-label="Sign in with Google">
+          <span id="googleAuthIcon" class="auth-icon" aria-hidden="true">G</span>
+          <span id="googleAuthLabel">Sign in with Google</span>
+        </button>
         <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">
           <span id="themeToggleIcon" aria-hidden="true">&#9790;</span>
           <span id="themeToggleLabel">Dark</span>
         </button>
-        <button id="headerPlayButton" class="button button-small">Play now <span>↗</span></button>
+        <button id="headerPlayButton" class="button button-small" type="button">Play now <span>↗</span></button>
       </div>
     </header>
 
     <main>
-      <section class="hero" id="vision">
-        <div class="eyebrow"><span class="live-dot"></span> Chess with clarity</div>
-        <h1>Play the move.<br /><em>Know the story.</em></h1>
-        <p class="hero-copy">A focused place to play real chess online and get a clear, honest analysis of every decision after the clock stops.</p>
-        <div class="hero-actions">
-          <button id="heroPlayButton" class="button button-primary">Find an online opponent <span>→</span></button>
-          <button id="howItWorksButton" class="button button-quiet">See how analysis works <span>↓</span></button>
-        </div>
-        <button id="heroKnight" class="hero-knight" type="button" aria-label="Move your cursor over the knight, drag it, or click it to spin">
-          <span class="knight-orbit knight-orbit-one"></span><span class="knight-orbit knight-orbit-two"></span><span class="knight-plinth"></span><span class="knight-halo"></span><span class="knight-piece">♞</span><span class="knight-tip">Move me · click to spin</span>
-        </button>
-        <div class="hero-footnote"><span>●</span> No distractions. Just the game and what it can teach you.</div>
-      </section>
+      <!-- =====================================================================
+           VIEW 1: HOME, ABOUT INTERSECTION & SEPARATED USER MATCH HISTORY
+           ===================================================================== -->
+      <div id="homeView" class="app-view" data-view-panel="home">
+        <section class="hero" id="vision">
+          <div class="hero-grid">
+            <div class="hero-content">
+              <div class="eyebrow">Chess with clarity · 3D interactive studio</div>
+              <h1>Play the move.<br /><em>Know the story.</em></h1>
+              <p class="hero-copy">A focused chess platform with dedicated workspaces for live play and deep Stockfish syntax analysis—plus cloud-synced match history separated by AI rivals and online opponents.</p>
+              <div class="hero-actions">
+                <button id="heroPlayAIButton" class="button button-primary" type="button">Play the AI <span>→</span></button>
+                <button id="heroPlayButton" class="button button-secondary" type="button">Online match <span>↗</span></button>
+                <button id="howItWorksButton" class="button button-quiet" type="button">Open Analysis Studio <span>→</span></button>
+              </div>
+              <div class="hero-footnote">Dedicated Play &amp; Analysis workspaces · Mobile-friendly 2D board · Real Stockfish 18 engine</div>
+            </div>
 
-      <section class="play-section" id="play" aria-label="Chess game">
-        <div class="play-heading">
-          <div>
-            <p class="section-kicker">The board</p>
-            <h2>Your next game starts here.</h2>
-          </div>
-          <div class="mode-tools">
-            <div class="mode-switch" role="group" aria-label="Game mode">
-              <button class="mode-button active" data-mode="local">Local game</button>
-              <button class="mode-button" data-mode="computer">Play the AI</button>
-              <button class="mode-button" data-mode="online">Online match</button>
-            </div>
-            <div class="time-control-picker" role="group" aria-label="Game time control">
-              <span class="section-kicker">Game time</span>
-              <div id="timeControlChoices" class="time-control-choices">
-                <button type="button" data-time-control="bullet"><strong>1 min</strong><small>Bullet</small></button>
-                <button type="button" class="active" data-time-control="blitz"><strong>5 min</strong><small>Blitz</small></button>
-                <button type="button" data-time-control="rapid"><strong>30 min</strong><small>Rapid</small></button>
-                <button type="button" data-time-control="classical"><strong>60 min</strong><small>Classical</small></button>
-              </div>
-            </div>
-            <div id="aiDifficulty" class="ai-difficulty-panel is-hidden" aria-label="AI difficulty ladder">
-              <div class="difficulty-panel-heading">
-                <div><span class="section-kicker">Choose your rival</span><strong>Climb the Knightfall ladder</strong></div>
-                <span id="difficultyUnlockHint" class="unlock-hint">Defeat Master to unlock the legends.</span>
-              </div>
-              <div class="ai-side-picker" role="group" aria-label="Your AI game colour">
-                <span>Your side</span>
-                <button type="button" class="ai-side-button active" data-ai-color="white">♙ White</button>
-                <button type="button" class="ai-side-button" data-ai-color="black">♟ Black</button>
-              </div>
-              <div id="difficultyTrack" class="difficulty-track"></div>
-              <div class="challenge-trail" aria-hidden="true"><span>&#9816;</span><i></i><b>Legend path</b></div>
-            </div>
-            <div class="board-style-control" role="group" aria-label="Board styles">
-              <span class="section-kicker">Board world</span>
-              <div id="boardStyleChoices" class="board-style-choices">
-                <button type="button" data-board-theme="classic">&#127963; Classic</button>
-                <button type="button" data-board-theme="medieval">&#127984; Medieval</button>
-                <button type="button" data-board-theme="scifi">&#127756; Sci-Fi</button>
-                <button type="button" data-board-theme="nature">&#127807; Nature</button>
-                <button type="button" data-board-theme="luxury">&#10024; Luxury</button>
-                <button type="button" data-board-theme="fun">&#127881; Fun</button>
+            <div class="hero-knight-zone">
+              <div id="heroKnight" class="hero-knight-3d" role="button" tabindex="0" aria-label="Interactive 3D Knightfall logo — drag to rotate 360 degrees or upside down, Shift-drag or right-drag to move, click to spin">
+                <span class="knight-orbit knight-orbit-one" aria-hidden="true"></span>
+                <span class="knight-orbit knight-orbit-two" aria-hidden="true"></span>
+                <span class="knight-plinth" aria-hidden="true"></span>
+                <span class="knight-halo" aria-hidden="true"></span>
+                <div id="heroKnightCanvasMount" class="knight-canvas-mount"></div>
+                <span class="knight-tip" id="knightThemeReadout">Drag 360° · Shift-drag to move · Click to spin</span>
               </div>
             </div>
           </div>
-        </div>
+        </section>
 
-        <div class="game-layout">
-          <section class="board-card">
-            <div class="player-row player-top">
-              <div class="avatar avatar-opponent">N</div>
-              <div class="player-name"><strong id="topPlayerName">New opponent</strong><span id="topPlayerMeta">Waiting to begin</span></div>
-              <div class="clock" id="topClock">10:00</div>
+        <section class="principles" aria-label="About Knightfall">
+          <article>
+            <span>01. Dedicated Play Arena</span>
+            <h3>Flat, touch-accurate 2D board</h3>
+            <p>Play comfortably on phone or desktop with a zero-distortion flat 2D chessboard, varied low-Elo AI opening repertoires, or real-time online matchmaking.</p>
+          </article>
+          <article>
+            <span>02. Copy FEN &amp; Copy PGN</span>
+            <h3>Portable board &amp; game notation</h3>
+            <p><strong>Copy FEN</strong> (Forsyth–Edwards Notation) copies a single-line snapshot of an exact board position so you can resume or analyze from that moment anywhere. <strong>Copy PGN</strong> (Portable Game Notation) copies the complete move-by-move game transcript (`1. e4 e5…`) to share or replay the entire match.</p>
+          </article>
+          <article>
+            <span>03. Cloud Match History</span>
+            <h3>Separated AI &amp; Online archives</h3>
+            <p>Sign in with Google to automatically preserve your completed AI rival battles and online matches, and copy their FEN or PGN directly from your history below.</p>
+          </article>
+        </section>
+
+        <section class="history-section" id="historySection" aria-label="Your match history">
+          <div class="history-header">
+            <div>
+              <p class="section-kicker">Personal match archive</p>
+              <h2>Your game history.</h2>
+              <p class="history-subtitle" id="historySyncStatus">Guest session active — matches are saved locally and will automatically sync when you sign in with Google.</p>
+            </div>
+            <div class="history-header-actions">
+              <div class="history-stats" id="historyStatsBar">
+                <span><strong id="statTotalMatches">0</strong> Total games</span>
+                <span aria-hidden="true">·</span>
+                <span><strong id="statAIMatches">0</strong> vs AI</span>
+                <span aria-hidden="true">·</span>
+                <span><strong id="statOnlineMatches">0</strong> Online</span>
+              </div>
+              <button id="historyGoogleSignInBtn" class="button button-small" type="button">Sign in with Google to sync</button>
+            </div>
+          </div>
+
+          <!-- FEN & PGN Notation Guide Banner on Home & History -->
+          <div class="notation-explainer-banner" aria-label="FEN and PGN export guide">
+            <div class="notation-explainer-item">
+              <div class="notation-explainer-head">
+                <strong>Copy FEN · Single Board Position Snapshot</strong>
+                <button type="button" id="homeCopyLiveFenBtn" class="history-copy-btn">Copy active board FEN</button>
+              </div>
+              <p><strong>Forsyth–Edwards Notation (FEN)</strong> captures where every piece stands at one exact moment, whose turn it is, and castling rights—use <em>Copy FEN</em> on any saved match below (or in Play &amp; Analysis) to paste that exact board position into any chess engine.</p>
+            </div>
+            <div class="notation-explainer-item">
+              <div class="notation-explainer-head">
+                <strong>Copy PGN · Full Move-by-Move Game Story</strong>
+                <button type="button" id="homeCopyLivePgnBtn" class="history-copy-btn">Copy active game PGN</button>
+              </div>
+              <p><strong>Portable Game Notation (PGN)</strong> records the entire match from move 1 to the finish in Standard Algebraic Notation (`1. e4 e5 2. Nf3 Nc6`)—use <em>Copy PGN</em> on any match card below to save or share your full game transcript.</p>
+            </div>
+          </div>
+
+          <div class="history-columns">
+            <!-- AI Opponent Match History Column -->
+            <div class="history-column">
+              <div class="history-column-head">
+                <div>
+                  <span class="section-kicker">Knightfall ladder</span>
+                  <h3>AI Opponent Matches</h3>
+                </div>
+                <span class="history-count" id="aiHistoryCount">0 matches</span>
+              </div>
+              <div id="aiHistoryEmpty" class="history-empty">
+                <p>No AI opponent matches recorded yet. Challenge a rival in the Play Arena to build your record.</p>
+                <button type="button" class="button button-small" data-go-play-mode="computer">Play the AI <span>→</span></button>
+              </div>
+              <div id="aiHistoryList" class="history-list"></div>
             </div>
 
-            <div class="board-shell">
-              <div id="board" class="board" role="grid" aria-label="Chessboard"></div>
-              <div id="captureCallout" class="capture-callout is-hidden" role="status" aria-live="polite"></div>
-              <div id="checkAlert" class="check-alert is-hidden" role="alert" aria-live="assertive"></div>
-              <div id="promotionPicker" class="promotion-picker is-hidden" role="dialog" aria-label="Choose a piece for promotion">
-                <span class="section-kicker">Pawn promotion</span>
-                <strong>Choose your new piece</strong>
-                <div class="promotion-choices">
-                  <button type="button" data-promotion-piece="q" aria-label="Promote to queen">&#9813;</button>
-                  <button type="button" data-promotion-piece="r" aria-label="Promote to rook">&#9814;</button>
-                  <button type="button" data-promotion-piece="b" aria-label="Promote to bishop">&#9815;</button>
-                  <button type="button" data-promotion-piece="n" aria-label="Promote to knight">&#9816;</button>
+            <!-- Online Match History Column -->
+            <div class="history-column">
+              <div class="history-column-head">
+                <div>
+                  <span class="section-kicker">Live arena &amp; local</span>
+                  <h3>Online &amp; PvP Matches</h3>
+                </div>
+                <span class="history-count" id="onlineHistoryCount">0 matches</span>
+              </div>
+              <div id="onlineHistoryEmpty" class="history-empty">
+                <p>No online or head-to-head matches recorded yet. Start an online match to save your live games here.</p>
+                <button type="button" class="button button-small" data-go-play-mode="online">Find online match <span>→</span></button>
+              </div>
+              <div id="onlineHistoryList" class="history-list"></div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- =====================================================================
+           VIEW 2: DEDICATED PLAY ARENA (FLAT 2D BOARD + DUAL-SIDE EVAL BAR)
+           ===================================================================== -->
+      <div id="playView" class="app-view is-hidden" data-view-panel="play">
+        <section class="play-section" id="play" aria-label="Chess game">
+          <div class="view-topbar">
+            <button type="button" class="back-link" data-route="home">← Back to Home &amp; Match History</button>
+            <button type="button" class="view-switch-btn" data-route="analysis">Switch to Analysis Studio <span>↗</span></button>
+          </div>
+
+          <div class="play-heading">
+            <div>
+              <p class="section-kicker">Dedicated Play Arena</p>
+              <h2>Your next game starts here.</h2>
+            </div>
+            <div class="mode-tools">
+              <div class="mode-switch" role="group" aria-label="Game mode">
+                <button class="mode-button active" data-mode="local" type="button">Local game</button>
+                <button class="mode-button" data-mode="computer" type="button">Play the AI</button>
+                <button class="mode-button" data-mode="online" type="button">Online match</button>
+              </div>
+              <div class="time-control-picker" role="group" aria-label="Game time control">
+                <span class="section-kicker">Game time</span>
+                <div id="timeControlChoices" class="time-control-choices">
+                  <button type="button" data-time-control="bullet"><strong>1 min</strong><small>Bullet</small></button>
+                  <button type="button" class="active" data-time-control="blitz"><strong>5 min</strong><small>Blitz</small></button>
+                  <button type="button" data-time-control="rapid"><strong>30 min</strong><small>Rapid</small></button>
+                  <button type="button" data-time-control="classical"><strong>60 min</strong><small>Classical</small></button>
                 </div>
               </div>
-              <div id="promotionCelebration" class="promotion-celebration is-hidden" aria-live="polite"></div>
-              <div id="queueOverlay" class="queue-overlay is-hidden">
-                <div class="queue-spinner"></div>
-                <strong>Finding a worthy opponent</strong>
-                <span>Keep this tab open — we’ll start as soon as someone joins.</span>
-                <button id="cancelQueueButton" class="text-button" data-cancel-queue>Cancel search</button>
+              <div id="aiDifficulty" class="ai-difficulty-panel is-hidden" aria-label="AI difficulty ladder">
+                <div class="difficulty-panel-heading">
+                  <div><span class="section-kicker">Choose your rival</span><strong>Climb the Knightfall ladder</strong></div>
+                  <span id="difficultyUnlockHint" class="unlock-hint">Defeat Master to unlock the legends.</span>
+                </div>
+                <div class="ai-side-picker" role="group" aria-label="Your AI game colour">
+                  <span>Your side</span>
+                  <button type="button" class="ai-side-button active" data-ai-color="white">♙ White</button>
+                  <button type="button" class="ai-side-button" data-ai-color="black">♟ Black</button>
+                </div>
+                <div id="difficultyTrack" class="difficulty-track"></div>
+                <div class="challenge-trail" aria-hidden="true"><span>&#9816;</span><i></i><b>Stockfish 18 calibrated · Varied opening repertoire</b></div>
+              </div>
+              <div class="board-style-control" role="group" aria-label="Board styles">
+                <span class="section-kicker">Board world</span>
+                <div id="boardStyleChoices" class="board-style-choices">
+                  <button type="button" data-board-theme="classic">&#127963; Classic</button>
+                  <button type="button" data-board-theme="medieval">&#127984; Medieval</button>
+                  <button type="button" data-board-theme="scifi">&#127756; Sci-Fi</button>
+                  <button type="button" data-board-theme="nature">&#127807; Nature</button>
+                  <button type="button" data-board-theme="luxury">&#10024; Luxury</button>
+                  <button type="button" data-board-theme="fun">&#127881; Fun</button>
+                </div>
               </div>
             </div>
-
-            <div class="player-row player-bottom">
-              <div class="avatar avatar-you">Y</div>
-              <div class="player-name"><strong>You</strong><span id="bottomPlayerMeta">White · Your move</span></div>
-              <div class="clock active-clock" id="bottomClock">10:00</div>
-            </div>
-          </section>
-
-          <aside class="game-panel" aria-label="Game controls and moves">
-            <div class="panel-tabs">
-              <button class="panel-tab active" data-panel="moves">Moves</button>
-              <button class="panel-tab" data-panel="insights">Game pulse</button>
-            </div>
-
-            <div id="movesPanel" class="panel-content">
-              <div class="game-status" id="gameStatus">
-                <span class="status-orb"></span>
-                <span>White to move</span>
-              </div>
-              <div id="liveReviewCoach" class="live-review-coach">
-                <span>Move coach</span>
-                <strong>Your game story starts here.</strong>
-                <p>Every move will get a clear label and a short explanation.</p>
-              </div>
-              <button id="openReplayButton" class="replay-open-button" type="button">Open full replay <span>↗</span></button>
-              <ol id="moveList" class="move-list" aria-live="polite"></ol>
-              <p id="moveHint" class="move-hint">Choose a piece, then choose its destination.</p>
-            </div>
-
-            <div id="insightsPanel" class="panel-content is-hidden">
-              <div class="pulse-card">
-                <span class="pulse-label">Material balance</span>
-                <strong id="materialValue">Even</strong>
-                <div class="balance-bar"><span id="balanceFill"></span></div>
-              </div>
-              <div class="pulse-card">
-                <span class="pulse-label">Position note</span>
-                <p id="positionNote">The center is still up for grabs.</p>
-              </div>
-              <p class="panel-note">These live notes are simple guides. The full analysis appears after the game.</p>
-            </div>
-
-            <div class="panel-actions">
-              <button id="newGameButton" class="icon-action" title="New local game">↻ <span>New game</span></button>
-              <button id="flipBoardButton" class="icon-action" title="Flip board">⇅ <span>Flip board</span></button>
-              <button id="resignButton" class="icon-action danger" title="Resign game">⚐ <span>Resign</span></button>
-            </div>
-          </aside>
-        </div>
-      </section>
-
-      <section class="review-section" id="review">
-        <div class="review-intro">
-          <p class="section-kicker">After the game</p>
-          <h2>Analysis that respects<br />your time.</h2>
-          <p>Not a wall of arrows. A move-by-move record that shows what mattered, where the game turned, and what to try next.</p>
-          <div class="legend">
-            <span><i class="legend-dot best"></i> Excellent</span>
-            <span><i class="legend-dot good"></i> Good</span>
-            <span><i class="legend-dot learn"></i> Learn from this</span>
           </div>
-        </div>
 
-        <div class="review-card">
-          <div class="review-card-top">
+          <div class="game-layout">
+            <section class="board-card">
+              <div class="player-row player-top">
+                <div class="avatar avatar-opponent">N</div>
+                <div class="player-name"><strong id="topPlayerName">New opponent</strong><span id="topPlayerMeta">Waiting to begin</span></div>
+                <div class="player-eval-pill" id="topPlayerEvalPill" title="Top side evaluation">Black 0.00</div>
+                <div class="clock" id="topClock">05:00</div>
+              </div>
+
+              <div class="play-board-stage">
+                <div id="playEvalBarWrap" class="eval-bar-wrap" aria-label="Live Stockfish evaluation bar with Black and White side stats">
+                  <div id="playEvalFill" class="eval-bar-fill"></div>
+                  <span id="playEvalTopStat" class="eval-bar-stat eval-stat-top" title="Black side evaluation">B 0.0</span>
+                  <span id="playEvalBottomStat" class="eval-bar-stat eval-stat-bottom" title="White side evaluation">W 0.0</span>
+                </div>
+
+                <div class="board-shell">
+                  <div id="board" class="board" role="grid" aria-label="Chessboard"></div>
+                  <div id="captureCallout" class="capture-callout is-hidden" role="status" aria-live="polite"></div>
+                  <div id="checkAlert" class="check-alert is-hidden" role="alert" aria-live="assertive"></div>
+                  <div id="promotionPicker" class="promotion-picker is-hidden" role="dialog" aria-label="Choose a piece for promotion">
+                    <span class="section-kicker">Pawn promotion</span>
+                    <strong>Choose your new piece</strong>
+                    <div class="promotion-choices">
+                      <button type="button" data-promotion-piece="q" aria-label="Promote to queen">&#9819;</button>
+                      <button type="button" data-promotion-piece="r" aria-label="Promote to rook">&#9820;</button>
+                      <button type="button" data-promotion-piece="b" aria-label="Promote to bishop">&#9821;</button>
+                      <button type="button" data-promotion-piece="n" aria-label="Promote to knight">&#9822;</button>
+                    </div>
+                  </div>
+                  <div id="promotionCelebration" class="promotion-celebration is-hidden" aria-live="polite"></div>
+                  <div id="queueOverlay" class="queue-overlay is-hidden">
+                    <div class="queue-spinner"></div>
+                    <strong>Finding a worthy opponent</strong>
+                    <span>Keep this tab open — we’ll start as soon as someone joins.</span>
+                    <button id="cancelQueueButton" class="text-button" type="button" data-cancel-queue>Cancel search</button>
+                  </div>
+                </div>
+              </div>
+
+              <div class="player-row player-bottom">
+                <div class="avatar avatar-you">Y</div>
+                <div class="player-name"><strong id="bottomPlayerName">You</strong><span id="bottomPlayerMeta">White · Your move</span></div>
+                <div class="player-eval-pill player-eval-bottom" id="bottomPlayerEvalPill" title="Bottom side evaluation">White 0.00</div>
+                <div class="clock active-clock" id="bottomClock">05:00</div>
+              </div>
+            </section>
+
+            <aside class="game-panel" aria-label="Game controls and live move syntax">
+              <div class="panel-tabs">
+                <button class="panel-tab active" data-panel="moves" type="button">Live Moves &amp; Syntax</button>
+                <button class="panel-tab" data-panel="insights" type="button">Game Pulse</button>
+              </div>
+
+              <div id="movesPanel" class="panel-content">
+                <div class="game-status" id="gameStatus">
+                  <span class="status-orb"></span>
+                  <span>White to move</span>
+                </div>
+                <div id="liveReviewCoach" class="live-review-coach">
+                  <span>Move coach</span>
+                  <strong>Your game story starts here.</strong>
+                  <p>Every move gets algebraic syntax, UCI coordinates, and a live Stockfish evaluation.</p>
+                </div>
+
+                <!-- Large High-Contrast Live Syntax Card -->
+                <div class="syntax-feature-card">
+                  <div class="syntax-feature-row">
+                    <div>
+                      <span class="syntax-kicker">Latest Move Syntax</span>
+                      <strong id="liveMoveSyntaxMain" class="syntax-main-value">Ready to play</strong>
+                    </div>
+                    <div class="syntax-copy-actions">
+                      <button type="button" id="playCopyFenBtn" class="syntax-action-btn">Copy FEN</button>
+                      <button type="button" id="playCopyPgnBtn" class="syntax-action-btn">Copy PGN</button>
+                    </div>
+                  </div>
+                  <code id="liveFenPreview" class="is-hidden">rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1</code>
+                </div>
+
+                <button id="openReplayButton" class="replay-open-button" type="button">Open in Analysis Studio <span>↗</span></button>
+                <ol id="moveList" class="move-list" aria-live="polite"></ol>
+                <p id="moveHint" class="move-hint">Tap a piece, then tap its destination square.</p>
+              </div>
+
+              <div id="insightsPanel" class="panel-content is-hidden">
+                <div class="pulse-card">
+                  <span class="pulse-label">Material balance</span>
+                  <strong id="materialValue">Even</strong>
+                  <div class="balance-bar"><span id="balanceFill"></span></div>
+                </div>
+                <div class="pulse-card">
+                  <span class="pulse-label">Position note</span>
+                  <p id="positionNote">The center is still up for grabs.</p>
+                </div>
+                <p class="panel-note">Switch to the dedicated Analysis Studio at any time for full Stockfish best-move lines and PGN/FEN export.</p>
+              </div>
+
+              <div class="panel-actions">
+                <button id="newGameButton" class="icon-action" type="button">↻ <span>New game</span></button>
+                <button id="flipBoardButton" class="icon-action" type="button">⇅ <span>Flip board</span></button>
+                <button id="resignButton" class="icon-action danger" type="button">⚐ <span>Resign</span></button>
+              </div>
+            </aside>
+          </div>
+        </section>
+      </div>
+
+      <!-- =====================================================================
+           VIEW 3: DEDICATED ANALYSIS STUDIO (LARGE SYNTAX CARDS + DUAL EVAL BAR)
+           ===================================================================== -->
+      <div id="analysisView" class="app-view is-hidden" data-view-panel="analysis">
+        <section class="analysis-studio-section" id="review" aria-label="Dedicated Analysis Studio">
+          <div class="view-topbar">
+            <button type="button" class="back-link" data-route="home">← Back to Home &amp; Match History</button>
+            <button type="button" class="view-switch-btn" data-route="play">Return to Play Arena <span>→</span></button>
+          </div>
+
+          <div class="analysis-studio-header">
             <div>
-              <span class="section-kicker">Move analysis</span>
-              <h3 id="reviewTitle">Your game, in context.</h3>
+              <p class="section-kicker">Dedicated Analysis Studio</p>
+              <h2 id="reviewTitle">Move-by-move Stockfish analysis &amp; syntax.</h2>
+              <p class="analysis-lead">Step through every position on the flat 2D board, inspect large algebraic (SAN) and UCI move cards, and compare played moves against Stockfish 18’s top recommendation.</p>
             </div>
-            <span id="reviewState" class="review-state">Play a game to analyse it</span>
+            <div class="analysis-picker-box">
+              <label for="analysisMatchSelect" class="section-kicker">Loaded match record</label>
+              <select id="analysisMatchSelect" class="analysis-match-select">
+                <option value="current">Current live board session</option>
+              </select>
+              <span id="reviewState" class="review-state">Stockfish 18 ready</span>
+            </div>
           </div>
-          <div id="reviewEmpty" class="review-empty">
-            <span class="empty-knight">♘</span>
-            <p>Your analysis will appear here after you make a few moves.</p>
-          </div>
-          <div id="reviewList" class="review-list"></div>
-          <div id="reviewSummary" class="review-summary is-hidden">
-            <span class="summary-label">Your next focus</span>
-            <p id="summaryText"></p>
-          </div>
-        </div>
-      </section>
 
-      <section class="principles">
-        <article>
-          <span>01</span>
-          <h3>Play people</h3>
-          <p>Join a quick queue for a real opponent, or pass the board to a friend beside you.</p>
-        </article>
-        <article>
-          <span>02</span>
-          <h3>See the why</h3>
-          <p>Every analysis label is paired with a plain-language note, not just a verdict.</p>
-        </article>
-        <article>
-          <span>03</span>
-          <h3>Keep improving</h3>
-          <p>Find the one recurring habit that will make the next game more confident.</p>
-        </article>
-      </section>
+          <div class="analysis-workspace">
+            <!-- Left Column: Interactive 2D Replay Board + Dual-Side Eval Bar + Large Syntax Cards -->
+            <div class="analysis-board-panel">
+              <div class="analysis-board-stage">
+                <div id="analysisEvalBarWrap" class="eval-bar-wrap" aria-label="Stockfish evaluation bar with Black and White side stats">
+                  <div id="analysisEvalFill" class="eval-bar-fill"></div>
+                  <span id="analysisEvalTopStat" class="eval-bar-stat eval-stat-top" title="Black side evaluation">B 0.0</span>
+                  <span id="analysisEvalBottomStat" class="eval-bar-stat eval-stat-bottom" title="White side evaluation">W 0.0</span>
+                </div>
+                <div class="replay-board-wrap">
+                  <div id="replayBoard" class="replay-board" aria-label="Analysis chessboard"></div>
+                </div>
+              </div>
+
+              <div id="replayMoveMeta" class="replay-move-meta">
+                <strong>Starting position</strong>
+                <span>Select any move or press Play to step through the game with Stockfish evaluations.</span>
+              </div>
+
+              <div class="replay-controls" role="group" aria-label="Replay step controls">
+                <button id="replayFirstButton" type="button" title="First position">|‹</button>
+                <button id="replayPreviousButton" type="button" title="Previous move">‹</button>
+                <button id="replayPlayButton" class="replay-play" type="button">Play</button>
+                <button id="replayNextButton" type="button" title="Next move">›</button>
+                <button id="replayLastButton" type="button" title="Last position">›|</button>
+              </div>
+
+              <ol id="replayMoveList" class="replay-move-list" aria-label="Horizontal move scrubber"></ol>
+
+              <!-- Large High-Contrast Move Syntax Cards & Clean Export Buttons -->
+              <div class="syntax-cards-grid" aria-label="Chess Move Syntax and Export">
+                <div class="syntax-hero-card">
+                  <span class="syntax-card-label">Played Move (SAN)</span>
+                  <strong id="syntaxCardSan" class="syntax-card-big">—</strong>
+                  <span id="syntaxCardUci" class="syntax-card-sub">UCI: —</span>
+                </div>
+                <div class="syntax-hero-card">
+                  <span class="syntax-card-label">Stockfish Best Line</span>
+                  <strong id="syntaxCardBest" class="syntax-card-big">—</strong>
+                  <span id="syntaxCardEval" class="syntax-card-sub">Eval: 0.00</span>
+                </div>
+                <div class="syntax-export-card">
+                  <div>
+                    <span class="syntax-card-label">Position &amp; Game Notation Export</span>
+                    <strong id="syntaxCardTurnSummary" class="syntax-export-title">Starting position · Ply 0</strong>
+                  </div>
+                  <div class="syntax-copy-actions">
+                    <button type="button" id="copyFenButton" class="copy-syntax-btn">Copy FEN</button>
+                    <button type="button" id="copyPgnButton" class="copy-syntax-btn">Copy PGN</button>
+                  </div>
+                  <code id="analysisFenCode" class="is-hidden">rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1</code>
+                  <pre id="analysisPgnCode" class="is-hidden">No moves played yet.</pre>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right Column: Detailed Move-by-Move Analysis Table & Summary -->
+            <div class="review-card">
+              <div class="review-card-top">
+                <div>
+                  <span class="section-kicker">Stockfish 18 engine report</span>
+                  <h3>Move syntax &amp; evaluation log</h3>
+                </div>
+                <div class="legend">
+                  <span><i class="legend-dot best"></i> Best / Excellent</span>
+                  <span><i class="legend-dot good"></i> Good</span>
+                  <span><i class="legend-dot learn"></i> Inaccuracy / Blunder</span>
+                </div>
+              </div>
+
+              <div class="accuracy-strip" id="analysisAccuracyStrip">
+                <div><span>White accuracy</span><strong id="whiteAccuracyValue">—</strong></div>
+                <div><span>Black accuracy</span><strong id="blackAccuracyValue">—</strong></div>
+                <div><span>Best moves</span><strong id="bestMoveCountValue">0</strong></div>
+                <div><span>Turning points</span><strong id="blunderCountValue">0</strong></div>
+              </div>
+
+              <div id="reviewEmpty" class="review-empty">
+                <span class="empty-knight">♞</span>
+                <p>Make a few moves in the Play Arena or select a saved match from your history to inspect its full move syntax and Stockfish evaluations.</p>
+                <button type="button" class="button button-small" data-route="play">Go to Play Arena <span>→</span></button>
+              </div>
+
+              <div id="reviewList" class="review-list"></div>
+
+              <div id="reviewSummary" class="review-summary is-hidden">
+                <span class="summary-label">Coach takeaway</span>
+                <p id="summaryText"></p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
     </main>
 
     <footer>
-      <a class="brand" href="#play"><span class="brand-mark">♞</span><span>Knightfall</span></a>
-      <p>Made for players who want to understand the game.</p>
+      <a class="brand" href="/" data-route="home"><span class="brand-mark">♞</span><span>Knightfall</span></a>
+      <p>Made for players who want to understand every move and its syntax.</p>
     </footer>
-
-    <div id="replayModal" class="replay-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="replayTitle">
-      <div class="replay-card">
-        <div class="replay-header">
-          <div><span class="section-kicker">Full game replay</span><h2 id="replayTitle">Your game, one move at a time.</h2></div>
-          <button id="closeReplayButton" class="replay-close" type="button" aria-label="Close full replay">×</button>
-        </div>
-        <div class="replay-layout">
-          <div class="replay-board-wrap"><div id="replayBoard" class="replay-board" aria-label="Replay chessboard"></div></div>
-          <aside class="replay-sidebar"><div id="replayMoveMeta" class="replay-move-meta"></div><ol id="replayMoveList" class="replay-move-list"></ol></aside>
-        </div>
-        <div class="replay-controls">
-          <button id="replayFirstButton" type="button" title="First position">|‹</button>
-          <button id="replayPreviousButton" type="button" title="Previous move">‹</button>
-          <button id="replayPlayButton" class="replay-play" type="button">Play</button>
-          <button id="replayNextButton" type="button" title="Next move">›</button>
-          <button id="replayLastButton" type="button" title="Last position">›|</button>
-        </div>
-      </div>
-    </div>
 
     <div id="gameEndModal" class="game-end-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="gameEndTitle">
       <div class="game-end-card">
         <div id="endMedallion" class="end-medallion">&#9818;</div>
         <p id="endEyebrow" class="section-kicker">Game complete</p>
         <h2 id="gameEndTitle">You win!</h2>
-        <p id="gameEndMessage">A great finish. Your analysis is ready whenever you are.</p>
+        <p id="gameEndMessage">A great finish. Your match has been saved to your history and your analysis is ready.</p>
         <div class="end-actions">
-          <button id="reviewGameButton" class="button button-primary">Analyze your game <span>&rarr;</span></button>
-          <button id="playAgainButton" class="button button-quiet">Play again <span>&#8635;</span></button>
+          <button id="reviewGameButton" class="button button-primary" type="button">Open in Analysis Studio <span>&rarr;</span></button>
+          <button id="playAgainButton" class="button button-quiet" type="button">Play again <span>&#8635;</span></button>
         </div>
       </div>
     </div>
+
     <div id="matchmakingModal" class="matchmaking-modal is-hidden" role="dialog" aria-modal="true" aria-labelledby="matchmakingTitle">
       <div class="matchmaking-card">
         <div class="matchmaking-rings"><span></span><b>♞</b></div>
@@ -275,7 +487,8 @@
         <button class="button button-quiet matchmaking-cancel" type="button" data-cancel-queue>Cancel search</button>
       </div>
     </div>
+
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script src="app.js"></script>
+    <script type="module" src="/app.js"></script>
   </body>
 </html>

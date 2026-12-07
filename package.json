@@ -4,9 +4,16 @@
   "private": true,
   "description": "A multiplayer chess website with a move-review foundation.",
   "scripts": {
-    "start": "node server.js"
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node --check app.js && node --check server.js",
+    "lint": "node --check app.js && node --check server.js"
   },
   "engines": {
     "node": ">=20"
+  },
+  "dependencies": {
+    "@firebase/eslint-plugin-security-rules": "^0.0.2",
+    "eslint": "^10.16.0"
   }
 }

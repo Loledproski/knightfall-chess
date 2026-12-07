@@ -17,8 +17,11 @@ const mimeTypes = {
   '.wasm': 'application/wasm',
 };
 
+const SPA_ROUTES = new Set(['/', '/home', '/play', '/analysis']);
+
 const server = http.createServer((request, response) => {
-  const safePath = request.url === '/' ? '/index.html' : request.url.split('?')[0];
+  const rawPath = request.url.split('?')[0];
+  const safePath = SPA_ROUTES.has(rawPath) ? '/index.html' : rawPath;
   const filename = path.join(__dirname, safePath);
 
   if (!filename.startsWith(__dirname)) {

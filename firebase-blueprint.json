@@ -1,0 +1,125 @@
+{
+  "entities": {
+    "MatchRecord": {
+      "title": "MatchRecord",
+      "description": "A completed chess match record stored under a user's personal match history.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique identifier for the match record.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the match owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "category": {
+          "type": "string",
+          "description": "Match mode category separating AI opponent games from online and local matches.",
+          "enum": ["ai", "online", "local"],
+          "minLength": 2,
+          "maxLength": 16
+        },
+        "opponentName": {
+          "type": "string",
+          "description": "Display name of the AI rival or online opponent.",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "opponentElo": {
+          "type": "string",
+          "description": "Approximate Elo rating or time control label of the opponent.",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "playerColor": {
+          "type": "string",
+          "description": "Piece color played by the user.",
+          "enum": ["white", "black"],
+          "minLength": 5,
+          "maxLength": 10
+        },
+        "result": {
+          "type": "string",
+          "description": "Outcome of the match from the user's perspective.",
+          "enum": ["win", "loss", "draw"],
+          "minLength": 3,
+          "maxLength": 10
+        },
+        "resultText": {
+          "type": "string",
+          "description": "Human-readable summary of how the match ended.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "timeControl": {
+          "type": "string",
+          "description": "Time control preset ID used for the game.",
+          "enum": ["bullet", "blitz", "rapid", "classical"],
+          "minLength": 4,
+          "maxLength": 20
+        },
+        "moveCount": {
+          "type": "integer",
+          "description": "Total number of half-moves (plies) played in the match."
+        },
+        "pgn": {
+          "type": "string",
+          "description": "Standard Algebraic Notation PGN transcript of the match.",
+          "minLength": 0,
+          "maxLength": 15000
+        },
+        "finalFen": {
+          "type": "string",
+          "description": "FEN string of the final board position.",
+          "minLength": 10,
+          "maxLength": 200
+        },
+        "uciTranscript": {
+          "type": "string",
+          "description": "Pipe and semicolon delimited UCI move and Stockfish evaluation transcript.",
+          "minLength": 0,
+          "maxLength": 40000
+        },
+        "playedAtMs": {
+          "type": "integer",
+          "description": "Client epoch timestamp in milliseconds when the match finished."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the match record was saved."
+        }
+      },
+      "required": [
+        "id",
+        "userId",
+        "category",
+        "opponentName",
+        "opponentElo",
+        "playerColor",
+        "result",
+        "resultText",
+        "timeControl",
+        "moveCount",
+        "pgn",
+        "finalFen",
+        "uciTranscript",
+        "playedAtMs",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/matches/{matchId}": {
+      "schema": { "$ref": "#/entities/MatchRecord" },
+      "description": "Stores completed AI opponent and online chess matches belonging to a specific user."
+    }
+  }
+}

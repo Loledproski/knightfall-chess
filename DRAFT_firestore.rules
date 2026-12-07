@@ -1,0 +1,93 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 1 & Global Safety Net: Default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidMatchRecord(data, userId, matchId) {
+      return data.keys().hasAll([
+        'id',
+        'userId',
+        'category',
+        'opponentName',
+        'opponentElo',
+        'playerColor',
+        'result',
+        'resultText',
+        'timeControl',
+        'moveCount',
+        'pgn',
+        'finalFen',
+        'uciTranscript',
+        'playedAtMs',
+        'createdAt'
+      ]) &&
+      data.keys().hasOnly([
+        'id',
+        'userId',
+        'category',
+        'opponentName',
+        'opponentElo',
+        'playerColor',
+        'result',
+        'resultText',
+        'timeControl',
+        'moveCount',
+        'pgn',
+        'finalFen',
+        'uciTranscript',
+        'playedAtMs',
+        'createdAt'
+      ]) &&
+      data.id is string && data.id.size() >= 1 && data.id.size() <= 128 && data.id.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.id == matchId &&
+      data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 && data.userId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.userId == userId &&
+      data.userId == request.auth.uid &&
+      data.category is string && data.category.size() >= 2 && data.category.size() <= 16 &&
+      (data.category == 'ai' || data.category == 'online' || data.category == 'local') &&
+      data.opponentName is string && data.opponentName.size() >= 1 && data.opponentName.size() <= 120 &&
+      data.opponentElo is string && data.opponentElo.size() >= 1 && data.opponentElo.size() <= 40 &&
+      data.playerColor is string && data.playerColor.size() >= 5 && data.playerColor.size() <= 10 &&
+      (data.playerColor == 'white' || data.playerColor == 'black') &&
+      data.result is string && data.result.size() >= 3 && data.result.size() <= 10 &&
+      (data.result == 'win' || data.result == 'loss' || data.result == 'draw') &&
+      data.resultText is string && data.resultText.size() >= 1 && data.resultText.size() <= 160 &&
+      data.timeControl is string && data.timeControl.size() >= 4 && data.timeControl.size() <= 20 &&
+      (data.timeControl == 'bullet' || data.timeControl == 'blitz' || data.timeControl == 'rapid' || data.timeControl == 'classical') &&
+      data.moveCount is int && data.moveCount >= 0 && data.moveCount <= 600 &&
+      data.pgn is string && data.pgn.size() <= 15000 &&
+      data.finalFen is string && data.finalFen.size() >= 10 && data.finalFen.size() <= 200 &&
+      data.uciTranscript is string && data.uciTranscript.size() <= 40000 &&
+      data.playedAtMs is int && data.playedAtMs >= 0 &&
+      data.createdAt == request.time;
+    }
+
+    match /users/{userId}/matches/{matchId} {
+      allow get: if isSignedIn() && isValidId(userId) && isValidId(matchId) && request.auth.uid == userId && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && request.auth.uid == userId && existing().userId == request.auth.uid;
+      allow create: if isSignedIn() && isValidId(userId) && isValidId(matchId) && request.auth.uid == userId && isValidMatchRecord(incoming(), userId, matchId);
+      allow update: if false;
+      allow delete: if isSignedIn() && isValidId(userId) && isValidId(matchId) && request.auth.uid == userId && existing().userId == request.auth.uid;
+    }
+  }
+}

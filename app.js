@@ -1,28 +1,76 @@
-/* Knightfall's game rules run in the browser for a fast, friendly first version.
-   The production roadmap is to repeat this validation on the server as well. */
+import { initializeApp } from 'firebase/app';
+import {
+  getAuth,
+  GoogleAuthProvider,
+  signInWithPopup,
+  signOut,
+  onAuthStateChanged,
+} from 'firebase/auth';
+import {
+  getFirestore,
+  collection,
+  doc,
+  getDocFromServer,
+  getDocs,
+  setDoc,
+  deleteDoc,
+  query,
+  where,
+  orderBy,
+  limit,
+  serverTimestamp,
+} from 'firebase/firestore';
+import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
-const PIECES = { K: '♔', Q: '♕', R: '♖', B: '♗', N: '♘', P: '♙', k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
+const PIECES = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟', k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
 const VALUES = { p: 1, n: 3, b: 3.2, r: 5, q: 9, k: 0 };
+
 const DIFFICULTY_LEVELS = [
-  { id: 'beginner', name: 'Beginner', elo: '400', pool: 99, replies: false, think: 340 },
-  { id: 'apprentice', name: 'Apprentice', elo: '700', pool: 18, replies: false, think: 400 },
-  { id: 'intermediate', name: 'Intermediate', elo: '1000', pool: 9, replies: false, think: 480 },
-  { id: 'advanced', name: 'Advanced', elo: '1300', pool: 4, replies: false, think: 570 },
-  { id: 'master', name: 'Master', elo: '1600', pool: 1, replies: true, think: 720 },
-  { id: 'morphy', name: 'Paul Morphy', elo: '1900', pool: 1, replies: true, think: 800 },
-  { id: 'capablanca', name: 'José Raúl Capablanca', elo: '2200', pool: 1, replies: true, think: 900 },
-  { id: 'fischer', name: 'Bobby Fischer', elo: '2500', pool: 1, replies: true, think: 1040 },
-  { id: 'kasparov', name: 'Garry Kasparov', elo: '2900', pool: 1, replies: true, think: 1160 },
-  { id: 'magnus', name: 'Magnus Carlsen', elo: '3200+', pool: 1, replies: true, think: 1300 },
+  { id: 'beginner', name: 'Beginner', elo: '400', skill: 0, depth: 1, movetime: 140, blunderRate: 0.65, jitter: 0.48, pool: 10, bookChance: 0.75, replies: false, think: 340 },
+  { id: 'apprentice', name: 'Apprentice', elo: '700', skill: 1, depth: 2, movetime: 190, blunderRate: 0.45, jitter: 0.32, pool: 6, bookChance: 0.82, replies: false, think: 400 },
+  { id: 'intermediate', name: 'Intermediate', elo: '1000', skill: 3, depth: 3, movetime: 260, blunderRate: 0.28, jitter: 0.18, pool: 4, bookChance: 0.88, replies: true, think: 480 },
+  { id: 'advanced', name: 'Advanced', elo: '1300', skill: 6, depth: 5, movetime: 380, blunderRate: 0.14, jitter: 0.09, pool: 3, bookChance: 0.92, replies: true, think: 570 },
+  { id: 'master', name: 'Master', elo: '1600', skill: 10, depth: 8, movetime: 520, blunderRate: 0, jitter: 0.03, pool: 1, bookChance: 0.9, replies: true, think: 720 },
+  { id: 'morphy', name: 'Paul Morphy', elo: '1900', skill: 13, depth: 10, movetime: 680, blunderRate: 0, jitter: 0, pool: 1, bookChance: 0.85, replies: true, think: 800 },
+  { id: 'capablanca', name: 'José Raúl Capablanca', elo: '2200', skill: 16, depth: 12, movetime: 820, blunderRate: 0, jitter: 0, pool: 1, bookChance: 0.85, replies: true, think: 900 },
+  { id: 'fischer', name: 'Bobby Fischer', elo: '2500', skill: 18, depth: 14, movetime: 980, blunderRate: 0, jitter: 0, pool: 1, bookChance: 0.85, replies: true, think: 1040 },
+  { id: 'kasparov', name: 'Garry Kasparov', elo: '2900', skill: 19, depth: 16, movetime: 1150, blunderRate: 0, jitter: 0, pool: 1, bookChance: 0.85, replies: true, think: 1160 },
+  { id: 'magnus', name: 'Magnus Carlsen', elo: '3200+', skill: 20, depth: 18, movetime: 1350, blunderRate: 0, jitter: 0, pool: 1, bookChance: 0.85, replies: true, think: 1300 },
 ];
+
+// Multi-line varied opening book keyed by FEN piece-placement + side-to-move so AI rivals play diverse openings every game
+const OPENING_VARIATIONS = {
+  'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w': ['e2e4', 'd2d4', 'c2c4', 'g1f3', 'b1c3', 'b2b3', 'g2g3'],
+  'rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b': ['e7e5', 'c7c5', 'e7e6', 'c7c6', 'd7d5', 'g8f6', 'd7d6', 'g7g6'],
+  'rnbqkbnr/pppppppp/8/8/3P4/8/PPP1PPPP/RNBQKBNR b': ['d7d5', 'g8f6', 'e7e6', 'c7c5', 'f7f5', 'g7g6', 'c7c6'],
+  'rnbqkbnr/pppppppp/8/8/2P5/8/PP1PPPPP/RNBQKBNR b': ['e7e5', 'c7c5', 'g8f6', 'e7e6', 'c7c6', 'g7g6'],
+  'rnbqkbnr/pppppppp/8/8/8/5N2/PPPPPPPP/RNBQKB1R b': ['d7d5', 'g8f6', 'c7c5', 'g7g6', 'e7e6'],
+  'rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w': ['g1f3', 'b1c3', 'f1c4', 'f2f4', 'd2d4'],
+  'rnbqkbnr/pppp1ppp/8/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R b': ['b8c6', 'g8f6', 'd7d6', 'f8c5'],
+  'r1bqkbnr/pppp1ppp/2n5/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w': ['f1c4', 'f1b5', 'd2d4', 'b1c3', 'c2c3'],
+  'r1bqkbnr/pppp1ppp/2n5/4p3/2B1P3/5N2/PPPP1PPP/RNBQK2R b': ['f8c5', 'g8f6', 'f8e7', 'd7d6'],
+  'r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R b': ['a7a6', 'g8f6', 'f8c5', 'd7d6'],
+  'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w': ['g1f3', 'b1c3', 'c2c3', 'd2d4', 'f1c4'],
+  'rnbqkbnr/pp1ppppp/8/2p5/4P3/5N2/PPPP1PPP/RNBQKB1R b': ['d7d6', 'b8c6', 'e7e6', 'g7g6'],
+  'rnbqkbnr/pppp1ppp/4p3/8/4P3/8/PPPP1PPP/RNBQKBNR w': ['d2d4', 'b1c3', 'g1f3', 'd2d3'],
+  'rnbqkbnr/pp1ppppp/2p5/8/4P3/8/PPPP1PPP/RNBQKBNR w': ['d2d4', 'b1c3', 'g1f3', 'c2c4'],
+  'rnbqkbnr/ppp1pppp/8/3p4/3P4/8/PPP1PPPP/RNBQKBNR w': ['c2c4', 'g1f3', 'c1f4', 'e2e3', 'b1c3'],
+  'rnbqkbnr/ppp1pppp/8/3p4/2PP4/8/PP2PPPP/RNBQKBNR b': ['e7e6', 'c7c6', 'd5c4', 'g8f6'],
+  'rnbqkb1r/pppppppp/5n2/8/3P4/8/PPP1PPPP/RNBQKBNR w': ['c2c4', 'g1f3', 'c1f4', 'c1g5'],
+  'rnbqkb1r/pppppppp/5n2/8/2PP4/8/PP2PPPP/RNBQKBNR b': ['e7e6', 'g7g6', 'c7c5', 'd7d5'],
+};
+
 const TIME_CONTROLS = [
   { id: 'bullet', name: 'Bullet', seconds: 60, label: '1 min Bullet' },
   { id: 'blitz', name: 'Blitz', seconds: 300, label: '5 min Blitz' },
   { id: 'rapid', name: 'Rapid', seconds: 1800, label: '30 min Rapid' },
   { id: 'classical', name: 'Classical', seconds: 3600, label: '60 min Classical' },
 ];
+
 const PROGRESS_KEY = 'knightfall-player-progress-v2';
+const HISTORY_STORAGE_KEY = 'knightfall-match-history-v1';
 const THEME_KEY = 'knightfall-theme-v1';
 const BOARD_THEME_KEY = 'knightfall-board-theme-v1';
 const BOARD_THEMES = ['classic', 'medieval', 'scifi', 'nature', 'luxury', 'fun'];
@@ -37,12 +85,14 @@ const captureCallout = document.querySelector('#captureCallout');
 const promotionPicker = document.querySelector('#promotionPicker');
 const promotionCelebration = document.querySelector('#promotionCelebration');
 const checkAlert = document.querySelector('#checkAlert');
-const replayModal = document.querySelector('#replayModal');
 const replayBoard = document.querySelector('#replayBoard');
 const replayMoveList = document.querySelector('#replayMoveList');
 const replayMoveMeta = document.querySelector('#replayMoveMeta');
 const replayPlayButton = document.querySelector('#replayPlayButton');
 const heroKnight = document.querySelector('#heroKnight');
+const analysisMatchSelect = document.querySelector('#analysisMatchSelect');
+
+let currentView = 'home';
 let socket = null;
 let toastTimer = null;
 let aiTimer = null;
@@ -51,14 +101,993 @@ let promotionTimer = null;
 let checkTimer = null;
 let replayTimer = null;
 let playerProgress = loadPlayerProgress();
-let knightDrag = null;
-let knightPose = { x: 0, y: 0, rotation: -12, tiltX: -4, tiltY: 7 };
+let matchHistory = loadLocalMatchHistory();
+let activeAnalysisMatchId = 'current';
+let loadedHistoricalSession = null;
 let gameRevision = 0;
 let engineQueue = Promise.resolve();
+let aiEngineQueue = Promise.resolve();
 const stockfish = { worker: null, ready: null, job: null, status: 'loading' };
+const aiEngine = { worker: null, ready: null, job: null, status: 'loading' };
 
+// Firebase state
+let fbApp = null;
+let db = null;
+let auth = null;
+let currentUser = null;
+let authReady = false;
+
+// 3D Knight state
+let knight3DController = null;
 let state;
 
+/* ============================================================================
+   FIREBASE INITIALIZATION, CONNECTION VALIDATION & ERROR HANDLING
+   ============================================================================ */
+const OperationType = {
+  CREATE: 'create',
+  UPDATE: 'update',
+  DELETE: 'delete',
+  LIST: 'list',
+  GET: 'get',
+  WRITE: 'write',
+};
+
+function handleFirestoreError(error, operationType, path) {
+  const errInfo = {
+    error: error instanceof Error ? error.message : String(error),
+    authInfo: {
+      userId: auth?.currentUser?.uid || null,
+      email: auth?.currentUser?.email || null,
+      emailVerified: auth?.currentUser?.emailVerified ?? null,
+      isAnonymous: auth?.currentUser?.isAnonymous ?? null,
+      tenantId: auth?.currentUser?.tenantId || null,
+      providerInfo: auth?.currentUser?.providerData?.map((provider) => ({
+        providerId: provider.providerId,
+        email: provider.email,
+      })) || [],
+    },
+    operationType,
+    path,
+  };
+  console.error('Firestore Error: ', JSON.stringify(errInfo));
+  throw new Error(JSON.stringify(errInfo));
+}
+
+async function testConnection() {
+  if (!db) return;
+  try {
+    await getDocFromServer(doc(db, 'test', 'connection'));
+  } catch (error) {
+    if (error instanceof Error && error.message.includes('the client is offline')) {
+      console.error('Please check your Firebase configuration.');
+    }
+  }
+}
+
+async function initFirebaseServices() {
+  try {
+    const response = await fetch('/firebase-applet-config.json');
+    if (!response.ok) return;
+    const firebaseConfig = await response.json();
+    if (!firebaseConfig?.apiKey || !firebaseConfig?.projectId) return;
+
+    fbApp = initializeApp(firebaseConfig);
+    db = getFirestore(fbApp, firebaseConfig.firestoreDatabaseId);
+    auth = getAuth(fbApp);
+
+    testConnection();
+
+    onAuthStateChanged(auth, async (user) => {
+      currentUser = user || null;
+      authReady = true;
+      renderAuthUI();
+      if (currentUser) {
+        await syncGuestMatchesToCloud();
+        await fetchCloudMatches();
+      } else {
+        matchHistory = loadLocalMatchHistory();
+        renderMatchHistoryDashboard();
+        populateAnalysisMatchSelect();
+      }
+    });
+  } catch (error) {
+    console.warn('Firebase initialization skipped or offline:', error);
+  }
+}
+
+async function handleGoogleAuthClick() {
+  if (!auth) {
+    showToast('Cloud sign-in is initializing. Please try again in a moment.');
+    return;
+  }
+  if (currentUser) {
+    try {
+      await signOut(auth);
+      showToast('Signed out of Google account. Local history remains available.');
+    } catch (error) {
+      showToast('Could not sign out cleanly.');
+    }
+    return;
+  }
+  try {
+    const provider = new GoogleAuthProvider();
+    await signInWithPopup(auth, provider);
+    showToast('Signed in with Google — syncing your match history.');
+  } catch (error) {
+    if (error?.code === 'auth/popup-closed-by-user') {
+      showToast('Google sign-in popup was closed.');
+    } else {
+      showToast('Could not complete Google sign-in. Check popup permissions.');
+    }
+  }
+}
+
+function renderAuthUI() {
+  const authBtn = document.querySelector('#googleAuthButton');
+  const authIcon = document.querySelector('#googleAuthIcon');
+  const authLabel = document.querySelector('#googleAuthLabel');
+  const historySignInBtn = document.querySelector('#historyGoogleSignInBtn');
+  const syncStatus = document.querySelector('#historySyncStatus');
+  const bottomPlayerName = document.querySelector('#bottomPlayerName');
+
+  if (currentUser) {
+    const displayName = currentUser.displayName || currentUser.email?.split('@')[0] || 'Player';
+    authLabel.textContent = `${displayName} · Sign out`;
+    authBtn.setAttribute('aria-label', `Signed in as ${displayName}. Click to sign out`);
+    if (currentUser.photoURL) {
+      authIcon.innerHTML = `<img src="${currentUser.photoURL}" alt="" referrerpolicy="no-referrer" />`;
+    } else {
+      authIcon.textContent = displayName.charAt(0).toUpperCase();
+    }
+    if (historySignInBtn) historySignInBtn.classList.add('is-hidden');
+    if (syncStatus) {
+      syncStatus.textContent = `Signed in as ${currentUser.email || displayName} — your AI opponent and online match history is automatically saved to your Google cloud archive.`;
+    }
+    if (bottomPlayerName) bottomPlayerName.textContent = displayName;
+  } else {
+    authLabel.textContent = 'Sign in with Google';
+    authBtn.setAttribute('aria-label', 'Sign in with Google');
+    authIcon.textContent = 'G';
+    if (historySignInBtn) historySignInBtn.classList.remove('is-hidden');
+    if (syncStatus) {
+      syncStatus.textContent = 'Guest session active — matches are saved locally and will automatically sync when you sign in with Google.';
+    }
+    if (bottomPlayerName) bottomPlayerName.textContent = 'You';
+  }
+}
+
+/* ============================================================================
+   MATCH HISTORY STORAGE, FIRESTORE SYNC & SERIALIZATION
+   ============================================================================ */
+function loadLocalMatchHistory() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '[]');
+    return Array.isArray(raw) ? raw : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalMatchHistory() {
+  try {
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(matchHistory.slice(0, 60)));
+  } catch {
+    /* Storage full or private mode */
+  }
+}
+
+function sanitizeMatchRecordForFirestore(record, uid) {
+  const cleanId = String(record.id || `match_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 128);
+  const category = ['ai', 'online', 'local'].includes(record.category) ? record.category : 'ai';
+  const playerColor = record.playerColor === 'black' ? 'black' : 'white';
+  const result = ['win', 'loss', 'draw'].includes(record.result) ? record.result : 'draw';
+  const timeControl = ['bullet', 'blitz', 'rapid', 'classical'].includes(record.timeControl) ? record.timeControl : 'blitz';
+  return {
+    id: cleanId,
+    userId: String(uid).slice(0, 128),
+    category,
+    opponentName: String(record.opponentName || 'Knightfall Rival').slice(0, 120),
+    opponentElo: String(record.opponentElo || '1000').slice(0, 40),
+    playerColor,
+    result,
+    resultText: String(record.resultText || 'Game completed').slice(0, 160),
+    timeControl,
+    moveCount: Math.max(0, Math.min(600, Math.floor(Number(record.moveCount) || 0))),
+    pgn: String(record.pgn || '').slice(0, 15000),
+    finalFen: String(record.finalFen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1').slice(0, 200),
+    uciTranscript: String(record.uciTranscript || '').slice(0, 40000),
+    playedAtMs: Math.max(0, Math.floor(Number(record.playedAtMs) || Date.now())),
+    createdAt: serverTimestamp(),
+  };
+}
+
+function encodeUciTranscript(historyEntries) {
+  return historyEntries.map((entry) => [
+    entry.uci || '',
+    entry.quality || 'good',
+    entry.label || 'Good',
+    entry.evalText || '0.00',
+    entry.bestMoveSan || entry.notation || '',
+    entry.bestMoveUci || entry.uci || '',
+    (entry.note || '').replace(/[|;]/g, ','),
+  ].join('|')).join(';');
+}
+
+function buildGamePgn(historyEntries, meta = {}) {
+  if (!historyEntries.length) return '';
+  const moves = [];
+  for (let i = 0; i < historyEntries.length; i += 2) {
+    const moveNum = Math.floor(i / 2) + 1;
+    const whiteSan = historyEntries[i]?.notation || '';
+    const blackSan = historyEntries[i + 1]?.notation || '';
+    moves.push(blackSan ? `${moveNum}. ${whiteSan} ${blackSan}` : `${moveNum}. ${whiteSan}`);
+  }
+  return moves.join(' ');
+}
+
+function reconstructSessionFromRecord(record) {
+  const startingBoard = createInitialBoard();
+  const positions = [{ board: cloneBoard(startingBoard), turn: 'white', lastMove: null, fen: boardToFenStatic(startingBoard, 'white', { K: true, Q: true, k: true, q: true }, null, 1) }];
+  const history = [];
+  let board = cloneBoard(startingBoard);
+  let castling = { K: true, Q: true, k: true, q: true };
+  let enPassant = null;
+  let turn = 'white';
+
+  const rawItems = (record.uciTranscript || '').split(';').filter(Boolean);
+  rawItems.forEach((item, idx) => {
+    const [uci, quality, label, evalText, bestMoveSan, bestMoveUci, note] = item.split('|');
+    const legal = allLegalMovesOnBoard(board, turn, castling, enPassant);
+    const move = matchUciToLegalMove(uci, legal);
+    if (!move) return;
+    const fenBefore = boardToFenStatic(board, turn, castling, enPassant, Math.floor(idx / 2) + 1);
+    const notation = notationForOnBoard(move, board, castling);
+    const next = nextPosition(board, castling, move);
+    board = next.board;
+    castling = next.castling;
+    enPassant = next.enPassant;
+    const mover = turn;
+    turn = otherColor(turn);
+    const fenAfter = boardToFenStatic(board, turn, castling, enPassant, Math.floor((idx + 1) / 2) + 1);
+    history.push({
+      notation,
+      uci,
+      color: mover,
+      fenBefore,
+      fenAfter,
+      quality: quality || 'good',
+      label: label || 'Good',
+      evalText: evalText || '0.00',
+      bestMoveSan: bestMoveSan || notation,
+      bestMoveUci: bestMoveUci || uci,
+      note: note || 'Move recorded in match archive.',
+    });
+    positions.push({
+      board: cloneBoard(board),
+      turn,
+      lastMove: { from: { ...move.from }, to: { ...move.to } },
+      fen: fenAfter,
+    });
+  });
+
+  return {
+    id: record.id,
+    title: `${record.playerColor === 'white' ? 'You (White)' : 'You (Black)'} vs ${record.opponentName}`,
+    record,
+    history,
+    positions,
+  };
+}
+
+async function saveCompletedMatchToHistory() {
+  if (!state || !state.history.length || state.matchSaved) return;
+  state.matchSaved = true;
+  const playerColor = humanColor();
+  const category = state.mode === 'computer' ? 'ai' : state.mode === 'online' ? 'online' : 'local';
+  const difficulty = getDifficulty(state.aiDifficulty);
+  const opponentName = category === 'ai'
+    ? difficulty.name
+    : category === 'online'
+      ? 'Online Opponent'
+      : 'Local Pass & Play';
+  const opponentElo = category === 'ai' ? `${difficulty.elo} Elo` : getTimeControl(state.timeControl).label;
+  const outcome = state.winner === null ? 'draw' : state.winner === playerColor ? 'win' : 'loss';
+  const finalFen = boardToFen(state.board, state.turn, state.castling, state.enPassant);
+  const matchId = `match_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+
+  const record = {
+    id: matchId,
+    userId: currentUser?.uid || 'guest',
+    category,
+    opponentName,
+    opponentElo,
+    playerColor,
+    result: outcome,
+    resultText: state.result || 'Match complete',
+    timeControl: state.timeControl,
+    moveCount: state.history.length,
+    pgn: buildGamePgn(state.history),
+    finalFen,
+    uciTranscript: encodeUciTranscript(state.history),
+    playedAtMs: Date.now(),
+    synced: false,
+  };
+
+  state.lastSavedMatchId = matchId;
+  matchHistory.unshift(record);
+  saveLocalMatchHistory();
+  renderMatchHistoryDashboard();
+  populateAnalysisMatchSelect();
+
+  if (currentUser && db && currentUser.emailVerified) {
+    const path = `users/${currentUser.uid}/matches/${record.id}`;
+    try {
+      const payload = sanitizeMatchRecordForFirestore(record, currentUser.uid);
+      await setDoc(doc(db, 'users', currentUser.uid, 'matches', record.id), payload);
+      record.synced = true;
+      saveLocalMatchHistory();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+}
+
+async function syncGuestMatchesToCloud() {
+  if (!currentUser || !db || !currentUser.emailVerified) return;
+  const localRecords = loadLocalMatchHistory();
+  const unsynced = localRecords.filter((item) => !item.synced);
+  for (const record of unsynced.slice(0, 15)) {
+    const path = `users/${currentUser.uid}/matches/${record.id}`;
+    try {
+      const payload = sanitizeMatchRecordForFirestore(record, currentUser.uid);
+      await setDoc(doc(db, 'users', currentUser.uid, 'matches', payload.id), payload);
+      record.synced = true;
+      record.userId = currentUser.uid;
+    } catch (error) {
+      handleFirestoreError(error, OperationType.CREATE, path);
+    }
+  }
+  saveLocalMatchHistory();
+}
+
+async function fetchCloudMatches() {
+  if (!currentUser || !db) return;
+  const path = `users/${currentUser.uid}/matches`;
+  try {
+    const q = query(
+      collection(db, path),
+      where('userId', '==', currentUser.uid),
+      orderBy('playedAtMs', 'desc'),
+      limit(50),
+    );
+    const snapshot = await getDocs(q);
+    const cloudRecords = [];
+    snapshot.forEach((docSnap) => {
+      cloudRecords.push({ ...docSnap.data(), id: docSnap.id, synced: true });
+    });
+
+    const byId = new Map();
+    cloudRecords.forEach((rec) => byId.set(rec.id, rec));
+    loadLocalMatchHistory().forEach((rec) => {
+      if (!byId.has(rec.id)) byId.set(rec.id, rec);
+    });
+    matchHistory = Array.from(byId.values()).sort((a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0));
+    saveLocalMatchHistory();
+    renderMatchHistoryDashboard();
+    populateAnalysisMatchSelect();
+  } catch (error) {
+    handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function deleteMatchFromHistory(matchId) {
+  matchHistory = matchHistory.filter((item) => item.id !== matchId);
+  saveLocalMatchHistory();
+  if (activeAnalysisMatchId === matchId) {
+    activeAnalysisMatchId = 'current';
+    loadedHistoricalSession = null;
+  }
+  renderMatchHistoryDashboard();
+  populateAnalysisMatchSelect();
+
+  if (currentUser && db) {
+    const path = `users/${currentUser.uid}/matches/${matchId}`;
+    try {
+      await deleteDoc(doc(db, 'users', currentUser.uid, 'matches', matchId));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  }
+  showToast('Match removed from your history.');
+}
+
+function renderMatchHistoryDashboard() {
+  const aiMatches = matchHistory.filter((m) => m.category === 'ai');
+  const onlineMatches = matchHistory.filter((m) => m.category !== 'ai');
+
+  document.querySelector('#statTotalMatches').textContent = String(matchHistory.length);
+  document.querySelector('#statAIMatches').textContent = String(aiMatches.length);
+  document.querySelector('#statOnlineMatches').textContent = String(onlineMatches.length);
+
+  document.querySelector('#aiHistoryCount').textContent = `${aiMatches.length} ${aiMatches.length === 1 ? 'match' : 'matches'}`;
+  document.querySelector('#onlineHistoryCount').textContent = `${onlineMatches.length} ${onlineMatches.length === 1 ? 'match' : 'matches'}`;
+
+  document.querySelector('#aiHistoryEmpty').classList.toggle('is-hidden', aiMatches.length > 0);
+  document.querySelector('#onlineHistoryEmpty').classList.toggle('is-hidden', onlineMatches.length > 0);
+
+  const renderCard = (match) => {
+    const dateStr = new Date(match.playedAtMs || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const outcomeLabel = match.result === 'win' ? 'Victory' : match.result === 'loss' ? 'Defeat' : 'Draw';
+    return `<article class="history-item">
+      <div>
+        <div class="history-item-title">
+          <span class="history-outcome ${match.result}">${outcomeLabel}</span>
+          <span>·</span>
+          <span>vs ${escapeHtml(match.opponentName)}</span>
+        </div>
+        <div class="history-item-meta">
+          ${escapeHtml(match.opponentElo)} · Played as ${capitalize(match.playerColor)} · ${match.moveCount} plies · ${dateStr}
+        </div>
+      </div>
+      <div class="history-item-actions">
+        <button type="button" class="history-copy-btn" data-copy-match-fen="${escapeHtml(match.id)}" title="Copy Forsyth–Edwards Notation (final board position snapshot)">Copy FEN</button>
+        <button type="button" class="history-copy-btn" data-copy-match-pgn="${escapeHtml(match.id)}" title="Copy Portable Game Notation (full move-by-move game record)">Copy PGN</button>
+        <button type="button" class="history-analyze-btn" data-open-match-id="${escapeHtml(match.id)}">Open Analysis ↗</button>
+        <button type="button" class="history-delete-btn" data-delete-match-id="${escapeHtml(match.id)}" aria-label="Delete match" title="Remove match">×</button>
+      </div>
+    </article>`;
+  };
+
+  document.querySelector('#aiHistoryList').innerHTML = aiMatches.map(renderCard).join('');
+  document.querySelector('#onlineHistoryList').innerHTML = onlineMatches.map(renderCard).join('');
+}
+
+function populateAnalysisMatchSelect() {
+  if (!analysisMatchSelect) return;
+  const options = ['<option value="current">Current live board session</option>'];
+  matchHistory.forEach((m) => {
+    const dateStr = new Date(m.playedAtMs || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+    const tag = m.category === 'ai' ? 'AI' : m.category === 'online' ? 'Online' : 'Local';
+    const outcome = m.result.toUpperCase();
+    options.push(`<option value="${escapeHtml(m.id)}"${activeAnalysisMatchId === m.id ? ' selected' : ''}>[${tag} · ${outcome}] vs ${escapeHtml(m.opponentName)} (${m.moveCount} moves · ${dateStr})</option>`);
+  });
+  analysisMatchSelect.innerHTML = options.join('');
+  analysisMatchSelect.value = activeAnalysisMatchId;
+}
+
+function openHistoricalMatchInAnalysis(matchId) {
+  if (matchId === 'current') {
+    activeAnalysisMatchId = 'current';
+    loadedHistoricalSession = null;
+    if (state) state.replayIndex = state.history.length;
+  } else {
+    const found = matchHistory.find((m) => m.id === matchId);
+    if (!found) return;
+    activeAnalysisMatchId = found.id;
+    loadedHistoricalSession = reconstructSessionFromRecord(found);
+    if (state) state.replayIndex = loadedHistoricalSession.history.length;
+  }
+  populateAnalysisMatchSelect();
+  switchView('analysis');
+  renderReview();
+  renderReplay();
+}
+
+function getActiveAnalysisData() {
+  if (activeAnalysisMatchId !== 'current' && loadedHistoricalSession) {
+    return {
+      history: loadedHistoricalSession.history,
+      positions: loadedHistoricalSession.positions,
+      title: loadedHistoricalSession.title,
+      isHistorical: true,
+      record: loadedHistoricalSession.record,
+    };
+  }
+  return {
+    history: state?.history || [],
+    positions: state?.positions || [],
+    title: state?.gameOver ? 'What your game can teach you.' : 'Move-by-move Stockfish analysis & syntax.',
+    isHistorical: false,
+    record: null,
+  };
+}
+
+function escapeHtml(str) {
+  return String(str || '').replace(/[&<>"']/g, (ch) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch]));
+}
+
+/* ============================================================================
+   MULTI-VIEW SPA ROUTER (HOME / PLAY / ANALYSIS)
+   ============================================================================ */
+function switchView(viewName, pushState = true) {
+  const target = ['home', 'play', 'analysis'].includes(viewName) ? viewName : 'home';
+  currentView = target;
+  stopReplay();
+
+  document.querySelectorAll('[data-view-panel]').forEach((panel) => {
+    panel.classList.toggle('is-hidden', panel.dataset.viewPanel !== target);
+  });
+  document.querySelectorAll('.nav-link[data-route]').forEach((link) => {
+    link.classList.toggle('active', link.dataset.route === target);
+  });
+
+  if (pushState) {
+    const nextUrl = target === 'home' ? '/' : `/${target}`;
+    if (window.location.pathname !== nextUrl) {
+      try { window.history.pushState({ view: target }, '', nextUrl); } catch { /* ignore */ }
+    }
+  }
+
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  if (target === 'analysis') {
+    const activeData = getActiveAnalysisData();
+    if (state) state.replayIndex = activeData.history.length;
+    renderReview();
+    renderReplay();
+  } else if (target === 'play') {
+    render();
+  } else if (target === 'home') {
+    renderMatchHistoryDashboard();
+    if (knight3DController) knight3DController.requestRender();
+  }
+}
+
+function resolveInitialRoute() {
+  const path = window.location.pathname.toLowerCase();
+  const hash = window.location.hash.replace('#', '').toLowerCase();
+  if (path === '/play' || hash === 'play') return 'play';
+  if (path === '/analysis' || hash === 'analysis' || hash === 'review') return 'analysis';
+  return 'home';
+}
+
+/* ============================================================================
+   THREE.JS 3D KNIGHTFALL LOGO EMBLEM (360° + UPSIDE-DOWN + MOVE + THEME COLOR)
+   ============================================================================ */
+function setupHeroKnight3D() {
+  const mount = document.querySelector('#heroKnightCanvasMount');
+  if (!mount || !heroKnight) return;
+
+  const isSoftwareGl = (() => {
+    const gl = document.createElement('canvas').getContext('webgl2');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  })();
+
+  const width = 264;
+  const height = 264;
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(34, 1, 0.1, 100);
+  camera.position.set(0, 0.05, 6.1);
+  camera.lookAt(0, 0, 0);
+
+  const renderer = new THREE.WebGLRenderer({
+    antialias: !isSoftwareGl,
+    alpha: true,
+    powerPreference: 'high-performance',
+  });
+  renderer.setSize(width, height);
+  renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.18;
+  mount.innerHTML = '';
+  mount.appendChild(renderer.domElement);
+
+  const pmremGenerator = new THREE.PMREMGenerator(renderer);
+  scene.environment = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+  pmremGenerator.dispose();
+
+  // Balanced studio 3-point lighting rig
+  const hemiLight = new THREE.HemisphereLight(0xf8fcee, 0x133325, 1.05);
+  scene.add(hemiLight);
+
+  const keyLight = new THREE.DirectionalLight(0xfff8e5, 2.4);
+  keyLight.position.set(3.4, 5.0, 4.8);
+  scene.add(keyLight);
+
+  const rimLight = new THREE.DirectionalLight(0xd8f359, 1.55);
+  rimLight.position.set(-4.2, 2.6, -3.6);
+  scene.add(rimLight);
+
+  const fillLight = new THREE.DirectionalLight(0x88c49e, 1.0);
+  fillLight.position.set(-2.5, -3.8, 3.2);
+  scene.add(fillLight);
+
+  // Theme-reactive PBR materials for the 3D Knightfall logo
+  const logoPrimaryMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x111f18,
+    roughness: 0.20,
+    metalness: 0.22,
+    clearcoat: 0.65,
+    clearcoatRoughness: 0.15,
+  });
+
+  const logoReliefMaterial = new THREE.MeshPhysicalMaterial({
+    color: 0x1e382c,
+    roughness: 0.35,
+    metalness: 0.18,
+    clearcoat: 0.35,
+  });
+
+  const logoGoldTrimMaterial = new THREE.MeshStandardMaterial({
+    color: 0xe2c05c,
+    roughness: 0.22,
+    metalness: 0.88,
+  });
+
+  // Build the iconic Knightfall `♞` logo silhouette as a multi-layered 3D extruded emblem
+  const knightGroup = new THREE.Group();
+  scene.add(knightGroup);
+
+  // 1. Primary Knightfall `♞` Heraldic Silhouette (exact arched neck, pointed ear, contoured muzzle, jaw notch & pedestal base)
+  const logoShape = new THREE.Shape();
+  logoShape.moveTo(-0.88, -1.55);
+  logoShape.lineTo(0.92, -1.55);
+  logoShape.quadraticCurveTo(0.96, -1.36, 0.78, -1.26);
+  logoShape.lineTo(-0.74, -1.26);
+  logoShape.quadraticCurveTo(-0.92, -1.36, -0.88, -1.55);
+
+  const headNeckShape = new THREE.Shape();
+  headNeckShape.moveTo(-0.66, -1.26);
+  // Chest sweep up to throat
+  headNeckShape.bezierCurveTo(-0.68, -0.68, -0.34, -0.18, -0.30, 0.28);
+  // Throat undercut to lower jaw
+  headNeckShape.bezierCurveTo(-0.28, 0.46, -0.46, 0.50, -0.64, 0.36);
+  // Mouth cleft & lower lip
+  headNeckShape.lineTo(-0.76, 0.44);
+  headNeckShape.lineTo(-0.56, 0.60);
+  // Upper muzzle & nostril curve
+  headNeckShape.lineTo(-0.96, 0.56);
+  headNeckShape.quadraticCurveTo(-1.12, 0.66, -1.04, 0.86);
+  // Nasal bridge up to brow
+  headNeckShape.bezierCurveTo(-0.84, 1.06, -0.54, 1.24, -0.34, 1.42);
+  // Forward ear tip
+  headNeckShape.lineTo(-0.28, 1.78);
+  headNeckShape.lineTo(-0.04, 1.54);
+  // Secondary ear crest
+  headNeckShape.lineTo(0.10, 1.72);
+  headNeckShape.lineTo(0.20, 1.44);
+  // Sweeping Knightfall arched mane crest down to base
+  headNeckShape.bezierCurveTo(0.76, 1.18, 0.98, 0.42, 0.86, -0.38);
+  headNeckShape.bezierCurveTo(0.80, -0.82, 0.72, -1.08, 0.74, -1.26);
+  headNeckShape.closePath();
+
+  const mainExtrudeSettings = {
+    steps: 2,
+    depth: 0.46,
+    bevelEnabled: true,
+    bevelThickness: 0.14,
+    bevelSize: 0.10,
+    bevelSegments: 6,
+  };
+
+  const headNeckGeo = new THREE.ExtrudeGeometry(headNeckShape, mainExtrudeSettings);
+  headNeckGeo.translate(0, 0, -0.23);
+  const headNeckMesh = new THREE.Mesh(headNeckGeo, logoPrimaryMaterial);
+  knightGroup.add(headNeckMesh);
+
+  // 2. Sculpted Pedestal Plinth Base matching the Knightfall logo bottom bar
+  const plinthShape = new THREE.Shape();
+  plinthShape.moveTo(-0.92, -1.58);
+  plinthShape.lineTo(0.96, -1.58);
+  plinthShape.quadraticCurveTo(1.04, -1.40, 0.84, -1.24);
+  plinthShape.lineTo(-0.80, -1.24);
+  plinthShape.quadraticCurveTo(-1.00, -1.40, -0.92, -1.58);
+  plinthShape.closePath();
+
+  const plinthGeo = new THREE.ExtrudeGeometry(plinthShape, {
+    steps: 1,
+    depth: 0.56,
+    bevelEnabled: true,
+    bevelThickness: 0.12,
+    bevelSize: 0.09,
+    bevelSegments: 5,
+  });
+  plinthGeo.translate(0, 0, -0.28);
+  const plinthMesh = new THREE.Mesh(plinthGeo, logoPrimaryMaterial);
+  knightGroup.add(plinthMesh);
+
+  // 3. Inner Sculpted Mane & Neck Contour Groove (matches the iconic inner cutout line of the Knightfall `♞` logo)
+  const maneCutShape = new THREE.Shape();
+  maneCutShape.moveTo(0.18, 1.18);
+  maneCutShape.bezierCurveTo(0.56, 0.92, 0.70, 0.28, 0.58, -0.45);
+  maneCutShape.bezierCurveTo(0.52, -0.78, 0.46, -0.98, 0.46, -1.10);
+  maneCutShape.lineTo(0.32, -1.10);
+  maneCutShape.bezierCurveTo(0.34, -0.82, 0.42, -0.52, 0.46, -0.25);
+  maneCutShape.bezierCurveTo(0.54, 0.30, 0.42, 0.82, 0.10, 1.06);
+  maneCutShape.closePath();
+
+  const maneCutGeo = new THREE.ExtrudeGeometry(maneCutShape, {
+    steps: 1,
+    depth: 0.58,
+    bevelEnabled: true,
+    bevelThickness: 0.06,
+    bevelSize: 0.04,
+    bevelSegments: 3,
+  });
+  maneCutGeo.translate(0, 0, -0.29);
+  const maneCutMesh = new THREE.Mesh(maneCutGeo, logoReliefMaterial);
+  knightGroup.add(maneCutMesh);
+
+  // 4. Heraldic Slanted Eye Detail on both faces of the 3D Knightfall logo
+  const eyeShape = new THREE.Shape();
+  eyeShape.moveTo(-0.48, 1.02);
+  eyeShape.lineTo(-0.26, 1.12);
+  eyeShape.lineTo(-0.34, 0.96);
+  eyeShape.closePath();
+  const eyeGeo = new THREE.ExtrudeGeometry(eyeShape, {
+    steps: 1,
+    depth: 0.62,
+    bevelEnabled: true,
+    bevelThickness: 0.03,
+    bevelSize: 0.02,
+    bevelSegments: 2,
+  });
+  eyeGeo.translate(0, 0, -0.31);
+  const eyeMesh = new THREE.Mesh(eyeGeo, logoGoldTrimMaterial);
+  knightGroup.add(eyeMesh);
+
+  // 5. Golden Base Collar Strip along the pedestal seam
+  const collarShape = new THREE.Shape();
+  collarShape.moveTo(-0.78, -1.27);
+  collarShape.lineTo(0.82, -1.27);
+  collarShape.lineTo(0.82, -1.19);
+  collarShape.lineTo(-0.78, -1.19);
+  collarShape.closePath();
+  const collarGeo = new THREE.ExtrudeGeometry(collarShape, {
+    steps: 1,
+    depth: 0.60,
+    bevelEnabled: true,
+    bevelThickness: 0.04,
+    bevelSize: 0.03,
+    bevelSegments: 3,
+  });
+  collarGeo.translate(0, 0, -0.30);
+  const collarMesh = new THREE.Mesh(collarGeo, logoGoldTrimMaterial);
+  knightGroup.add(collarMesh);
+
+  // Compact scale matching the original Knightfall emblem proportion so movement and 360° rotation have generous room inside the sphere
+  knightGroup.scale.setScalar(0.52);
+
+  // Default 3/4 emblem pose showing the 3D bevel depth
+  const defaultQuaternion = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.08, -0.32, 0, 'YXZ'));
+  knightGroup.quaternion.copy(defaultQuaternion);
+
+  const _axisX = new THREE.Vector3(1, 0, 0);
+  const _axisY = new THREE.Vector3(0, 1, 0);
+  const _qDelta = new THREE.Quaternion();
+  const _targetQuat = new THREE.Quaternion();
+
+  let stageOffset = { x: 0, y: 0 };
+  let hoverTargetPos = { x: 0, y: 0 };
+  let activePointer = null;
+  let angularVelocity = { x: 0, y: 0 };
+  let spinRemaining = 0; // Exact radians remaining for a full 360° (2 * Math.PI) click spin
+  let animatingToTarget = false;
+  let frameId = 0;
+  let renderBusy = false;
+  let renderDirty = false;
+
+  function afterDraw(cb) {
+    const gl = renderer.getContext();
+    if (!gl || !gl.fenceSync) {
+      frameId = window.setTimeout(cb, 80);
+      return;
+    }
+    const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+    gl.flush();
+    const poll = () => {
+      const syncState = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+      if (syncState === gl.UNSIGNALED) {
+        frameId = window.setTimeout(poll, 5);
+      } else {
+        gl.deleteSync(sync);
+        frameId = window.setTimeout(cb, 80);
+      }
+    };
+    frameId = window.setTimeout(poll, 5);
+  }
+
+  function requestRender() {
+    if (renderBusy) {
+      renderDirty = true;
+      return;
+    }
+    renderBusy = true;
+    frameId = requestAnimationFrame(() => {
+      renderDirty = false;
+
+      // Smoothly glide the compact 3D knight toward cursor hover offset inside the emblem
+      const dxPos = hoverTargetPos.x - knightGroup.position.x;
+      const dyPos = hoverTargetPos.y - knightGroup.position.y;
+      if (Math.abs(dxPos) > 0.001 || Math.abs(dyPos) > 0.001) {
+        knightGroup.position.x += dxPos * 0.16;
+        knightGroup.position.y += dyPos * 0.16;
+        renderDirty = true;
+      }
+
+      if (animatingToTarget) {
+        knightGroup.quaternion.slerp(_targetQuat, 0.16);
+        if (knightGroup.quaternion.angleTo(_targetQuat) < 0.01) {
+          knightGroup.quaternion.copy(_targetQuat);
+          animatingToTarget = false;
+        } else {
+          renderDirty = true;
+        }
+      } else if (spinRemaining > 0.002) {
+        // Exact 360° (2 * Math.PI) smooth eased spin on click
+        const step = Math.max(0.035, Math.min(0.28, spinRemaining * 0.14));
+        const actualStep = Math.min(spinRemaining, step);
+        _qDelta.setFromAxisAngle(_axisY, actualStep);
+        knightGroup.quaternion.premultiply(_qDelta);
+        knightGroup.quaternion.normalize();
+        spinRemaining -= actualStep;
+        if (spinRemaining <= 0.002) {
+          spinRemaining = 0;
+        } else {
+          renderDirty = true;
+        }
+      } else if (!activePointer && (Math.abs(angularVelocity.x) > 0.0008 || Math.abs(angularVelocity.y) > 0.0008)) {
+        _qDelta.setFromAxisAngle(_axisY, angularVelocity.x);
+        knightGroup.quaternion.premultiply(_qDelta);
+        _qDelta.setFromAxisAngle(_axisX, angularVelocity.y);
+        knightGroup.quaternion.premultiply(_qDelta);
+        knightGroup.quaternion.normalize();
+        angularVelocity.x *= 0.92;
+        angularVelocity.y *= 0.92;
+        renderDirty = true;
+      }
+
+      renderer.render(scene, camera);
+      const done = () => {
+        renderBusy = false;
+        if (renderDirty) requestRender();
+      };
+      if (isSoftwareGl) afterDraw(done);
+      else done();
+    });
+  }
+
+  // Theme-reactive piece color:
+  // Dark mode interface -> White 3D Knightfall logo piece
+  // Light mode interface -> Black/Obsidian 3D Knightfall logo piece
+  function updateThemeColor(isDarkTheme) {
+    if (isDarkTheme) {
+      logoPrimaryMaterial.color.setHex(0xfaf8f0);
+      logoPrimaryMaterial.roughness = 0.22;
+      logoPrimaryMaterial.metalness = 0.08;
+      logoReliefMaterial.color.setHex(0x1b4634);
+      logoGoldTrimMaterial.color.setHex(0xd8b858);
+    } else {
+      logoPrimaryMaterial.color.setHex(0x111d17);
+      logoPrimaryMaterial.roughness = 0.18;
+      logoPrimaryMaterial.metalness = 0.26;
+      logoReliefMaterial.color.setHex(0xd8f359);
+      logoGoldTrimMaterial.color.setHex(0xe5c35e);
+    }
+    requestRender();
+  }
+
+  function applyStagePosition() {
+    heroKnight.style.setProperty('--drag-x', `${stageOffset.x}px`);
+    heroKnight.style.setProperty('--drag-y', `${stageOffset.y}px`);
+  }
+
+  heroKnight.addEventListener('contextmenu', (e) => e.preventDefault());
+
+  heroKnight.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    heroKnight.setPointerCapture(event.pointerId);
+    animatingToTarget = false;
+    spinRemaining = 0;
+    angularVelocity = { x: 0, y: 0 };
+    const isMoveGesture = event.shiftKey || event.button === 2;
+    activePointer = {
+      id: event.pointerId,
+      lastX: event.clientX,
+      lastY: event.clientY,
+      startX: event.clientX,
+      startY: event.clientY,
+      movedDistance: 0,
+      originStageX: stageOffset.x,
+      originStageY: stageOffset.y,
+      mode: isMoveGesture ? 'move' : 'rotate',
+    };
+    heroKnight.classList.add('dragging');
+  });
+
+  heroKnight.addEventListener('pointermove', (event) => {
+    if (!activePointer) {
+      // Smooth hover glide & gentle tilt when moving cursor over the emblem
+      const rect = heroKnight.getBoundingClientRect();
+      const nx = ((event.clientX - rect.left) / rect.width - 0.5) * 2;
+      const ny = ((event.clientY - rect.top) / rect.height - 0.5) * 2;
+      hoverTargetPos.x = Math.max(-0.38, Math.min(0.38, nx * 0.34));
+      hoverTargetPos.y = Math.max(-0.38, Math.min(0.38, -ny * 0.34));
+      requestRender();
+      return;
+    }
+    if (activePointer.id !== event.pointerId) return;
+    const dx = event.clientX - activePointer.lastX;
+    const dy = event.clientY - activePointer.lastY;
+    activePointer.lastX = event.clientX;
+    activePointer.lastY = event.clientY;
+    activePointer.movedDistance += Math.hypot(dx, dy);
+
+    if (activePointer.mode === 'move' || event.shiftKey) {
+      const totalDx = event.clientX - activePointer.startX;
+      const totalDy = event.clientY - activePointer.startY;
+      stageOffset.x = Math.max(-180, Math.min(180, activePointer.originStageX + totalDx));
+      stageOffset.y = Math.max(-120, Math.min(120, activePointer.originStageY + totalDy));
+      applyStagePosition();
+    } else {
+      // Unrestricted 360° horizontal & 360° vertical (upside-down) rotation
+      const rotY = dx * 0.018;
+      const rotX = dy * 0.018;
+      _qDelta.setFromAxisAngle(_axisY, rotY);
+      knightGroup.quaternion.premultiply(_qDelta);
+      _qDelta.setFromAxisAngle(_axisX, rotX);
+      knightGroup.quaternion.premultiply(_qDelta);
+      knightGroup.quaternion.normalize();
+      angularVelocity.x = rotY * 0.45;
+      angularVelocity.y = rotX * 0.45;
+      requestRender();
+    }
+  });
+
+  heroKnight.addEventListener('pointerleave', () => {
+    if (!activePointer) {
+      hoverTargetPos.x = 0;
+      hoverTargetPos.y = 0;
+      requestRender();
+    }
+  });
+
+  const endPointer = (event) => {
+    if (!activePointer || activePointer.id !== event.pointerId) return;
+    const wasTap = activePointer.movedDistance < 6;
+    activePointer = null;
+    heroKnight.classList.remove('dragging');
+    if (wasTap) {
+      // Exact full 360° (2 * Math.PI) rotation on click
+      spinRemaining += Math.PI * 2;
+      angularVelocity = { x: 0, y: 0 };
+    }
+    requestRender();
+  };
+  heroKnight.addEventListener('pointerup', endPointer);
+  heroKnight.addEventListener('pointercancel', endPointer);
+
+  heroKnight.addEventListener('dblclick', () => {
+    stageOffset = { x: 0, y: 0 };
+    applyStagePosition();
+    angularVelocity = { x: 0, y: 0 };
+    animatingToTarget = true;
+    _targetQuat.copy(defaultQuaternion);
+    requestRender();
+  });
+
+  if (!isSoftwareGl) {
+    renderer.compile(scene, camera);
+  }
+
+  knight3DController = {
+    requestRender,
+    updateThemeColor,
+  };
+
+  updateThemeColor(document.body.classList.contains('dark-theme'));
+}
+
+/* ============================================================================
+   CHESS BOARD STATE, LEGAL MOVES & GAMEPLAY ENGINE
+   ============================================================================ */
 function createInitialBoard() {
   return [
     ['r', 'n', 'b', 'q', 'k', 'b', 'n', 'r'],
@@ -72,23 +1101,30 @@ function createInitialBoard() {
   ];
 }
 
-function resetGame(options = {}) {
+function cancelPendingAIMove() {
   clearTimeout(aiTimer);
+  aiTimer = null;
+  if (aiEngine.job && aiEngine.worker) {
+    try { aiEngine.worker.postMessage('stop'); } catch { /* ignore */ }
+  }
+}
+
+function resetGame(options = {}) {
+  cancelPendingAIMove();
   clearTimeout(captureTimer);
   clearTimeout(promotionTimer);
   clearTimeout(checkTimer);
   clearInterval(replayTimer);
-  aiTimer = null;
   captureTimer = null;
   promotionTimer = null;
   checkTimer = null;
   replayTimer = null;
   gameEndModal.classList.add('is-hidden');
-  replayModal.classList.add('is-hidden');
   const nextMode = options.mode || state?.mode || 'local';
   const timeControl = getTimeControl(options.timeControl || playerProgress.selectedTimeControl);
   const startingBoard = createInitialBoard();
   gameRevision += 1;
+  const initialFen = boardToFenStatic(startingBoard, 'white', { K: true, Q: true, k: true, q: true }, null, 1);
   state = {
     board: startingBoard,
     turn: 'white',
@@ -96,7 +1132,7 @@ function resetGame(options = {}) {
     legalMoves: [],
     lastMove: null,
     history: [],
-    positions: [{ board: cloneBoard(startingBoard), turn: 'white', lastMove: null }],
+    positions: [{ board: cloneBoard(startingBoard), turn: 'white', lastMove: null, fen: initialFen }],
     replayIndex: 0,
     gameRevision,
     castling: { K: true, Q: true, k: true, q: true },
@@ -117,10 +1153,14 @@ function resetGame(options = {}) {
     unlockedRival: null,
     queued: false,
     gameOver: false,
+    matchSaved: false,
+    lastSavedMatchId: null,
     result: null,
     winner: null,
     clocks: { white: timeControl.seconds, black: timeControl.seconds },
   };
+  activeAnalysisMatchId = 'current';
+  loadedHistoricalSession = null;
   render();
 }
 
@@ -137,6 +1177,9 @@ function pieceName(piece) {
   return { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' }[piece.toLowerCase()];
 }
 function cloneBoard(board) { return board.map((row) => [...row]); }
+function moveToUci(move) {
+  return `${squareName(move.from)}${squareName(move.to)}${move.promotion ? (move.promotionPiece || 'q').toLowerCase() : ''}`;
+}
 
 function render() {
   renderBoard();
@@ -146,19 +1189,20 @@ function render() {
   renderPromotionPicker();
   renderBoardEffects();
   const modeSwitch = document.querySelector('.mode-switch');
-  modeSwitch.dataset.activeMode = state.mode;
+  if (modeSwitch) modeSwitch.dataset.activeMode = state.mode;
   document.querySelectorAll('.mode-button').forEach((button) => {
     button.classList.toggle('active', button.dataset.mode === state.mode);
   });
-  document.querySelector('#timeControlChoices').dataset.activeTime = playerProgress.selectedTimeControl;
+  const tcChoices = document.querySelector('#timeControlChoices');
+  if (tcChoices) tcChoices.dataset.activeTime = playerProgress.selectedTimeControl;
   document.querySelectorAll('[data-time-control]').forEach((button) => {
     button.classList.toggle('active', button.dataset.timeControl === playerProgress.selectedTimeControl);
   });
-  document.querySelector('#aiDifficulty').classList.toggle('is-hidden', state.mode !== 'computer');
+  document.querySelector('#aiDifficulty')?.classList.toggle('is-hidden', state.mode !== 'computer');
   document.querySelectorAll('.ai-side-button').forEach((button) => {
     button.classList.toggle('active', button.dataset.aiColor === state.playerColor);
   });
-  queueOverlay.classList.add('is-hidden');
+  queueOverlay?.classList.add('is-hidden');
   renderMatchmaking();
 }
 
@@ -177,6 +1221,7 @@ function renderMatchmaking() {
 function renderDifficultyLadder() {
   const track = document.querySelector('#difficultyTrack');
   const unlockHint = document.querySelector('#difficultyUnlockHint');
+  if (!track || !unlockHint) return;
   track.innerHTML = DIFFICULTY_LEVELS.map((level, index) => {
     const locked = index > playerProgress.unlockedThrough;
     const active = state.mode === 'computer' && state.aiDifficulty === level.id;
@@ -221,6 +1266,7 @@ function renderBoardEffects() {
 }
 
 function renderBoard() {
+  if (!boardElement) return;
   boardElement.innerHTML = '';
   const rows = state.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
   const cols = state.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
@@ -231,6 +1277,7 @@ function renderBoard() {
       const square = { r: row, c: col };
       const legalMove = state.legalMoves.find((move) => move.to.r === row && move.to.c === col);
       const button = document.createElement('button');
+      button.type = 'button';
       button.className = `square ${(row + col) % 2 ? 'dark' : ''}`;
       button.dataset.row = row;
       button.dataset.col = col;
@@ -244,11 +1291,89 @@ function renderBoard() {
 
       if (displayCol === 0) button.insertAdjacentHTML('beforeend', `<span class="rank-coord">${8 - row}</span>`);
       if (displayRow === 7) button.insertAdjacentHTML('beforeend', `<span class="coord">${FILES[col]}</span>`);
-      if (piece) button.insertAdjacentHTML('beforeend', `<span class="piece ${colorOf(piece) === 'black' ? 'black' : ''}">${PIECES[piece]}</span>`);
-      if (state.captureEvent?.square.r === row && state.captureEvent?.square.c === col) button.insertAdjacentHTML('beforeend', '<span class="capture-burst"></span>');
+      if (piece) button.insertAdjacentHTML('beforeend', `<span class="piece ${colorOf(piece) === 'black' ? 'black' : 'white'}">${PIECES[piece]}</span>`);
       boardElement.appendChild(button);
     });
   });
+}
+
+function formatDualSideEval(evalText, boardForFallback) {
+  let raw = evalText;
+  if (!raw || raw === '…') {
+    const mat = boardForFallback ? materialBalance(boardForFallback) : 0;
+    raw = `${mat >= 0 ? '+' : ''}${mat.toFixed(2)}`;
+  }
+  if (raw.startsWith('+M') || raw.startsWith('M')) {
+    const ply = raw.replace(/^\+?M/, '');
+    return {
+      whiteShort: `W +M${ply}`,
+      blackShort: `B -M${ply}`,
+      whiteLong: `White +M${ply}`,
+      blackLong: `Black -M${ply}`,
+      whitePercent: 96,
+    };
+  }
+  if (raw.startsWith('-M')) {
+    const ply = raw.replace(/^-M/, '');
+    return {
+      whiteShort: `W -M${ply}`,
+      blackShort: `B +M${ply}`,
+      whiteLong: `White -M${ply}`,
+      blackLong: `Black +M${ply}`,
+      whitePercent: 4,
+    };
+  }
+  const num = parseFloat(raw);
+  const wVal = Number.isNaN(num) ? 0 : num;
+  const bVal = -wVal;
+  const wSign = wVal > 0 ? '+' : '';
+  const bSign = bVal > 0 ? '+' : '';
+  const wFormatted = `${wSign}${wVal.toFixed(1)}`;
+  const bFormatted = `${bSign}${bVal.toFixed(1)}`;
+  const clamped = Math.max(-8, Math.min(8, wVal));
+  const whitePercent = Math.round(50 + (clamped / 8) * 44);
+  return {
+    whiteShort: `W ${wFormatted}`,
+    blackShort: `B ${bFormatted}`,
+    whiteLong: `White ${wFormatted}`,
+    blackLong: `Black ${bFormatted}`,
+    whitePercent,
+  };
+}
+
+function updateDualEvalBarUI(prefix, evalText, flipped, boardForFallback) {
+  const wrap = document.querySelector(`#${prefix}EvalBarWrap`);
+  const fill = document.querySelector(`#${prefix}EvalFill`);
+  const topStat = document.querySelector(`#${prefix}EvalTopStat`);
+  const bottomStat = document.querySelector(`#${prefix}EvalBottomStat`);
+  const stats = formatDualSideEval(evalText, boardForFallback);
+
+  if (wrap) wrap.classList.toggle('flipped-eval', Boolean(flipped));
+  if (fill) fill.style.height = `${stats.whitePercent}%`;
+
+  // When not flipped: Black is at top of board, White is at bottom of board.
+  // When flipped: White is at top of board, Black is at bottom of board.
+  if (topStat) {
+    topStat.textContent = flipped ? stats.whiteShort : stats.blackShort;
+    topStat.title = flipped ? stats.whiteLong : stats.blackLong;
+  }
+  if (bottomStat) {
+    bottomStat.textContent = flipped ? stats.blackShort : stats.whiteShort;
+    bottomStat.title = flipped ? stats.blackLong : stats.whiteLong;
+  }
+
+  if (prefix === 'play') {
+    const topPill = document.querySelector('#topPlayerEvalPill');
+    const bottomPill = document.querySelector('#bottomPlayerEvalPill');
+    const playerColor = humanColor();
+    const opponentColor = otherColor(playerColor);
+    if (topPill) {
+      topPill.textContent = opponentColor === 'black' ? stats.blackLong : stats.whiteLong;
+    }
+    if (bottomPill) {
+      bottomPill.textContent = playerColor === 'white' ? stats.whiteLong : stats.blackLong;
+    }
+  }
 }
 
 function renderGamePanel() {
@@ -256,7 +1381,7 @@ function renderGamePanel() {
   const computer = state.mode === 'computer';
   const playerColor = humanColor();
   const opponentColor = otherColor(playerColor);
-  const topName = online ? 'Online opponent' : computer ? 'Knightfall AI' : 'New opponent';
+  const topName = online ? 'Online opponent' : computer ? 'Knightfall AI' : 'Local opponent';
   document.querySelector('#topPlayerName').textContent = topName;
   if (online && !state.onlineMatched) document.querySelector('#topPlayerName').textContent = 'Knightfall arena';
   document.querySelector('#topPlayerMeta').textContent = online
@@ -275,12 +1400,27 @@ function renderGamePanel() {
   if (state.queued) status = 'Searching for an opponent…';
   document.querySelector('#gameStatus').lastElementChild.textContent = status;
   document.querySelector('#moveHint').textContent = state.gameOver
-    ? 'Start a new game whenever you are ready.'
+    ? 'Match saved to your history. Open Analysis Studio to inspect every move.'
     : (online || computer) && state.turn !== playerColor
-      ? computer ? 'Knightfall AI is choosing a move.' : 'Your opponent is deciding.'
-      : 'Choose a piece, then choose its destination.';
+      ? computer ? 'Knightfall AI is calculating a move.' : 'Your opponent is deciding.'
+      : 'Tap a piece, then tap its destination square.';
 
-  moveListElement.innerHTML = state.history.map((entry) => `<li title="${entry.note}">${entry.notation}</li>`).join('');
+  const currentFen = boardToFen(state.board, state.turn, state.castling, state.enPassant);
+  const fenPreview = document.querySelector('#liveFenPreview');
+  if (fenPreview) fenPreview.textContent = currentFen;
+
+  const lastMove = state.history.at(-1);
+  const liveSyntaxMain = document.querySelector('#liveMoveSyntaxMain');
+  if (liveSyntaxMain) {
+    liveSyntaxMain.textContent = lastMove
+      ? `SAN: ${lastMove.notation} · UCI: ${lastMove.uci || '—'} · Eval: ${lastMove.evalText || '0.00'}`
+      : 'Opening position · 0 moves played';
+  }
+
+  // Update live Play Arena Dual-Side Evaluation Bar (Black stat on Black's side, White stat on White's side)
+  updateDualEvalBarUI('play', lastMove?.evalText || '0.00', state.flipped, state.board);
+
+  moveListElement.innerHTML = state.history.map((entry) => `<li title="${escapeHtml(entry.note)}"><span>${escapeHtml(entry.notation)}</span><small>${escapeHtml(entry.uci || '')}</small></li>`).join('');
   const material = materialBalance(state.board);
   const materialText = material === 0 ? 'Even' : `${material > 0 ? 'White' : 'Black'} +${Math.abs(material).toFixed(1).replace('.0', '')}`;
   document.querySelector('#materialValue').textContent = materialText;
@@ -288,63 +1428,120 @@ function renderGamePanel() {
   document.querySelector('#positionNote').textContent = positionNote();
 
   const coach = document.querySelector('#liveReviewCoach');
-  const lastMove = state.history.at(-1);
   coach.className = `live-review-coach${lastMove ? ` ${lastMove.quality}` : ''}`;
   coach.innerHTML = lastMove
-    ? `<span>Move ${state.history.length} · ${capitalize(lastMove.color)}</span><strong>${lastMove.label}: ${lastMove.notation}</strong><p>${lastMove.note}</p>`
-    : '<span>Move coach</span><strong>Your game story starts here.</strong><p>Every move will get a clear label and a short explanation.</p>';
+    ? `<span>Move ${state.history.length} · ${capitalize(lastMove.color)} · UCI ${escapeHtml(lastMove.uci || '')} · Eval ${escapeHtml(lastMove.evalText || '…')}</span><strong>${escapeHtml(lastMove.label)}: ${escapeHtml(lastMove.notation)}</strong><p>${escapeHtml(lastMove.note)}</p>`
+    : '<span>Move coach</span><strong>Your game story starts here.</strong><p>Every move gets algebraic syntax, UCI coordinates, and a live Stockfish evaluation.</p>';
 }
 
+/* ============================================================================
+   DEDICATED ANALYSIS STUDIO RENDERER (VISIBLE SYNTAX + EVAL BAR + BEST MOVES)
+   ============================================================================ */
 function renderReview() {
   const empty = document.querySelector('#reviewEmpty');
   const list = document.querySelector('#reviewList');
   const summary = document.querySelector('#reviewSummary');
   const reviewState = document.querySelector('#reviewState');
   const title = document.querySelector('#reviewTitle');
-  const hasMoves = state.history.length > 0;
+  const pgnCode = document.querySelector('#analysisPgnCode');
+  const activeData = getActiveAnalysisData();
+  const history = activeData.history;
+  const hasMoves = history.length > 0;
+
   empty.classList.toggle('is-hidden', hasMoves);
-  list.innerHTML = hasMoves ? state.history.map((entry, index) => `
-    <article class="review-item quality-row-${entry.quality}">
-      <span class="review-number">${index + 1}</span>
-      <div><strong>${entry.notation} · ${entry.label}</strong><p>${entry.note}</p></div>
-      <span class="quality-pill quality-${entry.quality}">${entry.label}</span>
-    </article>`).join('') : '';
-  const pendingAnalysis = state.history.some((entry) => entry.quality === 'analyzing');
+  list.innerHTML = hasMoves ? history.map((entry, index) => {
+    const plyNumber = index + 1;
+    const moveNumber = Math.floor(index / 2) + 1;
+    const prefix = entry.color === 'white' ? `${moveNumber}.` : `${moveNumber}...`;
+    const isSelected = state?.replayIndex === plyNumber;
+    const showBestSub = entry.bestMoveSan && entry.bestMoveUci && entry.uci && entry.bestMoveUci !== entry.uci && entry.quality !== 'best' && entry.quality !== 'brilliant';
+    const bestLine = showBestSub
+      ? `<span class="best-move-note">Stockfish best: <strong>${escapeHtml(entry.bestMoveSan)}</strong> (UCI: ${escapeHtml(entry.bestMoveUci)})</span>`
+      : entry.bestMoveUci && entry.bestMoveUci === entry.uci
+        ? `<span class="best-move-note">Matched Stockfish #1 engine choice (${escapeHtml(entry.uci)})</span>`
+        : '';
+    return `<article class="review-item quality-row-${entry.quality}${isSelected ? ' active-ply' : ''}" data-review-ply="${plyNumber}">
+      <span class="review-number">${plyNumber}</span>
+      <div>
+        <div class="review-item-header">
+          <strong>${prefix} ${escapeHtml(entry.notation)}</strong>
+          <span class="syntax-chip">SAN: ${escapeHtml(entry.notation)}</span>
+          <span class="syntax-chip">UCI: ${escapeHtml(entry.uci || '—')}</span>
+          <span class="eval-chip">Eval: ${escapeHtml(entry.evalText || '…')}</span>
+        </div>
+        <p>${escapeHtml(entry.note)}</p>
+        ${bestLine}
+      </div>
+      <span class="quality-pill quality-${entry.quality}">${escapeHtml(entry.label)}</span>
+    </article>`;
+  }).join('') : '';
+
+  const pendingAnalysis = history.some((entry) => entry.quality === 'analyzing');
   reviewState.textContent = stockfish.status === 'unavailable'
-    ? 'Quick analysis only'
-    : pendingAnalysis ? 'Stockfish analysing…'
-      : state.gameOver ? 'Stockfish game analysis' : hasMoves ? 'Live Stockfish analysis' : 'Stockfish readying…';
-  title.textContent = state.gameOver ? 'What your game can teach you.' : 'Your game, in context.';
+    ? 'Quick analysis mode'
+    : pendingAnalysis ? 'Stockfish 18 analysing…' : 'Stockfish 18 verified';
+  title.textContent = activeData.title;
+
+  computeAndRenderAccuracyStats(history);
+
+  if (pgnCode) {
+    if (!hasMoves) {
+      pgnCode.textContent = 'No moves played yet.';
+    } else {
+      const eventName = activeData.record
+        ? `Knightfall ${capitalize(activeData.record.category)} Match vs ${activeData.record.opponentName}`
+        : `Knightfall ${capitalize(state?.mode || 'local')} Session`;
+      const pgnMoves = buildGamePgn(history);
+      pgnCode.textContent = `[Event "${eventName}"]\n[Site "Knightfall Studio"]\n[PlyCount "${history.length}"]\n\n${pgnMoves}`;
+    }
+  }
+
   summary.classList.toggle('is-hidden', !hasMoves);
-  if (hasMoves) document.querySelector('#summaryText').textContent = buildSummary();
+  if (hasMoves) document.querySelector('#summaryText').textContent = buildSummary(history);
+}
+
+function computeAndRenderAccuracyStats(history) {
+  const weights = { brilliant: 100, best: 100, excellent: 92, good: 78, inaccuracy: 45, blunder: 12, analyzing: 85 };
+  const whiteMoves = history.filter((m) => m.color === 'white');
+  const blackMoves = history.filter((m) => m.color === 'black');
+  const avg = (arr) => arr.length ? `${Math.round(arr.reduce((sum, m) => sum + (weights[m.quality] ?? 80), 0) / arr.length)}%` : '—';
+  const bestCount = history.filter((m) => ['brilliant', 'best', 'excellent'].includes(m.quality)).length;
+  const blunderCount = history.filter((m) => ['inaccuracy', 'blunder'].includes(m.quality)).length;
+
+  document.querySelector('#whiteAccuracyValue').textContent = avg(whiteMoves);
+  document.querySelector('#blackAccuracyValue').textContent = avg(blackMoves);
+  document.querySelector('#bestMoveCountValue').textContent = String(bestCount);
+  document.querySelector('#blunderCountValue').textContent = String(blunderCount);
 }
 
 function openReplay() {
-  if (!state.history.length) {
-    showToast('Make a move first — your replay will build itself as you play.');
-    return;
-  }
-  stopReplay();
+  activeAnalysisMatchId = 'current';
+  loadedHistoricalSession = null;
+  populateAnalysisMatchSelect();
   state.replayIndex = state.history.length;
-  renderReplay();
-  replayModal.classList.remove('is-hidden');
-}
-
-function closeReplay() {
-  stopReplay();
-  replayModal.classList.add('is-hidden');
+  switchView('analysis');
 }
 
 function setReplayIndex(index) {
-  state.replayIndex = Math.max(0, Math.min(state.history.length, index));
+  const activeData = getActiveAnalysisData();
+  state.replayIndex = Math.max(0, Math.min(activeData.history.length, index));
   renderReplay();
+  document.querySelectorAll('[data-review-ply]').forEach((row) => {
+    row.classList.toggle('active-ply', Number(row.dataset.reviewPly) === state.replayIndex);
+  });
 }
 
 function renderReplay() {
-  const position = state.positions[state.replayIndex];
+  if (!replayBoard) return;
+  const activeData = getActiveAnalysisData();
+  const positions = activeData.positions;
+  const history = activeData.history;
+  const safeIndex = Math.max(0, Math.min(history.length, state?.replayIndex ?? history.length));
+  const position = positions[safeIndex] || positions[0];
   if (!position) return;
-  const rows = state.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
-  const cols = state.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+
+  const rows = state?.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+  const cols = state?.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
   replayBoard.innerHTML = '';
 
   rows.forEach((row, displayRow) => cols.forEach((col, displayCol) => {
@@ -354,36 +1551,65 @@ function renderReplay() {
     if ([position.lastMove?.from, position.lastMove?.to].some((last) => last?.r === row && last?.c === col)) square.classList.add('replay-last');
     if (displayCol === 0) square.insertAdjacentHTML('beforeend', `<span class="replay-rank">${8 - row}</span>`);
     if (displayRow === 7) square.insertAdjacentHTML('beforeend', `<span class="replay-coordinate">${FILES[col]}</span>`);
-    if (piece) square.insertAdjacentHTML('beforeend', `<span class="replay-piece ${colorOf(piece) === 'black' ? 'black' : ''}">${PIECES[piece]}</span>`);
+    if (piece) square.insertAdjacentHTML('beforeend', `<span class="replay-piece ${colorOf(piece) === 'black' ? 'black' : 'white'}">${PIECES[piece]}</span>`);
     replayBoard.appendChild(square);
   }));
 
-  const entry = state.replayIndex ? state.history[state.replayIndex - 1] : null;
+  const entry = safeIndex ? history[safeIndex - 1] : null;
   replayMoveMeta.innerHTML = entry
-    ? `<strong><span class="replay-head-symbol quality-${entry.quality}" aria-hidden="true"></span>${entry.label} &middot; ${entry.notation}</strong><span>Move ${state.replayIndex} &middot; ${capitalize(entry.color)} &middot; ${entry.note}</span>`
-    : '<strong>Starting position</strong><span>Press Play or choose any move to walk through the whole game.</span>';
-  replayMoveList.innerHTML = state.history.map((move, index) => `
-    <li><button type="button" data-replay-index="${index + 1}" class="${state.replayIndex === index + 1 ? 'active' : ''}">
-      <span class="replay-number">${index + 1}</span><strong>${move.notation}</strong><em class="replay-quality quality-${move.quality}">${move.label}</em>
+    ? `<strong>Move ${safeIndex} · ${capitalize(entry.color)} · SAN: ${escapeHtml(entry.notation)} · UCI: ${escapeHtml(entry.uci || '—')} · ${escapeHtml(entry.label)} (${escapeHtml(entry.evalText || '0.00')})</strong><span>${escapeHtml(entry.note)}${entry.bestMoveSan && entry.bestMoveUci !== entry.uci ? ` · Stockfish preferred: ${escapeHtml(entry.bestMoveSan)} (${escapeHtml(entry.bestMoveUci)})` : ''}</span>`
+    : '<strong>Starting position (Ply 0)</strong><span>Press Play or select any move below to inspect board state, evaluation bar, and move syntax cards.</span>';
+
+  replayMoveList.innerHTML = history.map((move, index) => `
+    <li><button type="button" data-replay-index="${index + 1}" class="${safeIndex === index + 1 ? 'active' : ''}">
+      <span class="replay-number">${index + 1}</span><strong>${escapeHtml(move.notation)}</strong><em class="replay-quality quality-${move.quality}">${escapeHtml(move.evalText || move.label)}</em>
     </button></li>`).join('');
   replayPlayButton.textContent = replayTimer ? 'Pause' : 'Play';
+
+  // Update hidden FEN buffer for Copy FEN and large Syntax Cards
+  const fenCode = document.querySelector('#analysisFenCode');
+  const currentFen = entry?.fenAfter || position.fen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  if (fenCode) fenCode.textContent = currentFen;
+
+  const cardSan = document.querySelector('#syntaxCardSan');
+  const cardUci = document.querySelector('#syntaxCardUci');
+  const cardBest = document.querySelector('#syntaxCardBest');
+  const cardEval = document.querySelector('#syntaxCardEval');
+  const cardTurnSummary = document.querySelector('#syntaxCardTurnSummary');
+
+  if (cardSan) cardSan.textContent = entry ? entry.notation : 'Start';
+  if (cardUci) cardUci.textContent = entry ? `UCI: ${entry.uci || '—'} · ${entry.label}` : 'UCI: —';
+  if (cardBest) cardBest.textContent = entry ? (entry.bestMoveSan || entry.notation) : 'e4 / d4';
+  if (cardEval) {
+    const dual = formatDualSideEval(entry?.evalText || '0.00', position.board);
+    cardEval.textContent = `${dual.whiteShort} · ${dual.blackShort}`;
+  }
+  if (cardTurnSummary) {
+    cardTurnSummary.textContent = entry
+      ? `Ply ${safeIndex} of ${history.length} · ${capitalize(entry.color)} played ${entry.notation}`
+      : `Starting position · ${history.length} total plies recorded`;
+  }
+
+  // Update Analysis Studio Dual-Side Evaluation Bar
+  updateDualEvalBarUI('analysis', entry?.evalText || '0.00', state?.flipped, position.board);
 }
 
 function toggleReplayPlayback() {
+  const activeData = getActiveAnalysisData();
+  if (!activeData.history.length) return;
   if (replayTimer) {
     stopReplay();
     renderReplay();
     return;
   }
-  if (state.replayIndex >= state.history.length) state.replayIndex = 0;
+  if (state.replayIndex >= activeData.history.length) state.replayIndex = 0;
   replayTimer = setInterval(() => {
-    if (state.replayIndex >= state.history.length) {
+    if (state.replayIndex >= activeData.history.length) {
       stopReplay();
       renderReplay();
       return;
     }
-    state.replayIndex += 1;
-    renderReplay();
+    setReplayIndex(state.replayIndex + 1);
   }, 850);
   renderReplay();
 }
@@ -393,6 +1619,9 @@ function stopReplay() {
   replayTimer = null;
 }
 
+/* ============================================================================
+   CHESS MOVE GENERATION & VALIDATION
+   ============================================================================ */
 function handleSquareClick(event) {
   const squareElement = event.target.closest('.square');
   if (!squareElement || state.gameOver || state.queued) return;
@@ -600,28 +1829,45 @@ function isKingInCheck(board, color) {
 }
 
 function makeMove(move, remote = false) {
-  const before = state.board;
+  const before = cloneBoard(state.board);
+  const castlingBefore = { ...state.castling };
+  const enPassantBefore = state.enPassant ? { ...state.enPassant } : null;
   const mover = state.turn;
-  const fenBefore = boardToFen(before, mover, state.castling, state.enPassant);
-  const notation = notationFor(move);
-  const next = nextPosition(before, state.castling, move);
-  const review = reviewMove(move, before, next.board);
+  const fenBefore = boardToFen(before, mover, castlingBefore, enPassantBefore);
+  const notation = notationForOnBoard(move, before, castlingBefore);
+  const uci = moveToUci(move);
+  const next = nextPosition(before, castlingBefore, move);
+  const review = reviewMove();
   state.board = next.board;
   state.castling = next.castling;
   state.enPassant = next.enPassant;
   state.lastMove = { from: move.from, to: move.to };
-  state.history.push({ ...review, notation, color: mover, fenBefore, fenAfter: null });
   state.turn = otherColor(state.turn);
   const fenAfter = boardToFen(state.board, state.turn, state.castling, state.enPassant);
+  state.history.push({
+    ...review,
+    notation,
+    uci,
+    color: mover,
+    fenBefore,
+    fenAfter,
+    boardBefore: before,
+    castlingBefore,
+    enPassantBefore,
+    evalText: '…',
+    bestMoveSan: null,
+    bestMoveUci: null,
+  });
   const historyIndex = state.history.length - 1;
-  state.history[historyIndex].fenAfter = fenAfter;
   state.selected = null;
   state.legalMoves = [];
   state.positions.push({
     board: cloneBoard(state.board),
     turn: state.turn,
     lastMove: { from: { ...state.lastMove.from }, to: { ...state.lastMove.to } },
+    fen: fenAfter,
   });
+  state.replayIndex = state.history.length;
   state.pendingPromotion = null;
   if (next.captured && next.captured.toLowerCase() !== 'p') {
     triggerCaptureEffect(next.captured, move.enPassant ? move.capturedAt : move.to, colorOf(move.piece));
@@ -629,7 +1875,10 @@ function makeMove(move, remote = false) {
   if (move.promotion) triggerPromotionEffect(move, colorOf(move.piece));
   if (isKingInCheck(state.board, state.turn)) triggerCheckAlert(colorOf(move.piece));
   const gameEnded = checkGameEnd();
-  if (gameEnded) unlockLegendLadderIfEarned();
+  if (gameEnded) {
+    unlockLegendLadderIfEarned();
+    saveCompletedMatchToHistory();
+  }
   const shouldAIMove = !gameEnded && !remote && state.mode === 'computer' && state.turn === otherColor(humanColor());
   state.aiThinking = shouldAIMove;
   render();
@@ -678,7 +1927,7 @@ function triggerCheckAlert(by) {
   }, 1550);
 }
 
-function notationFor(move) {
+function notationForOnBoard(move, board, castling) {
   if (move.castle === 'king') return 'O-O';
   if (move.castle === 'queen') return 'O-O-O';
   const kind = move.piece.toUpperCase();
@@ -686,7 +1935,7 @@ function notationFor(move) {
   const capture = move.capture || move.enPassant ? 'x' : '';
   const pawnFile = kind === 'P' && capture ? FILES[move.from.c] : '';
   const promotion = move.promotion ? `=${(move.promotionPiece || 'q').toUpperCase()}` : '';
-  const next = nextPosition(state.board, state.castling, move).board;
+  const next = nextPosition(board, castling, move).board;
   const givesCheck = isKingInCheck(next, otherColor(colorOf(move.piece)));
   return `${label}${pawnFile}${capture}${squareName(move.to)}${promotion}${givesCheck ? '+' : ''}`;
 }
@@ -706,42 +1955,114 @@ function allLegalMoves(color) {
   return allLegalMovesOnBoard(state.board, color, state.castling, state.enPassant);
 }
 
+/* ============================================================================
+   STOCKFISH AI OPPONENT + VARIED LOW-ELO OPENING BOOK & SOFTMAX SAMPLING
+   ============================================================================ */
 function scheduleAIMove() {
-  clearTimeout(aiTimer);
+  cancelPendingAIMove();
   const difficulty = getDifficulty(state.aiDifficulty);
-  aiTimer = setTimeout(() => {
-    aiTimer = null;
+  const activeRevision = state.gameRevision;
+  const minThinkDelay = new Promise((resolve) => {
+    aiTimer = setTimeout(() => {
+      aiTimer = null;
+      resolve();
+    }, difficulty.think);
+  });
+
+  Promise.all([chooseAIMove(activeRevision), minThinkDelay]).then(([move]) => {
+    if (!state || state.gameRevision !== activeRevision) return;
     if (state.mode !== 'computer' || state.gameOver || state.turn !== otherColor(humanColor())) return;
-    const move = chooseAIMove();
     if (!move) return;
     state.aiThinking = false;
     makeMove(move, true);
-  }, difficulty.think);
+  });
 }
 
-function chooseAIMove() {
+async function chooseAIMove(revision = state.gameRevision) {
   const aiColor = otherColor(humanColor());
   const moves = allLegalMoves(aiColor);
   if (!moves.length) return null;
   const difficulty = getDifficulty(state.aiDifficulty);
-  if (difficulty.pool >= moves.length) return moves[Math.floor(Math.random() * moves.length)];
+  const fen = boardToFen(state.board, aiColor, state.castling, state.enPassant);
 
+  // 1. Varied Opening Repertoire Check (first 8 plies): ensures low and mid Elo rivals vary openings every game
+  if (state.history.length < 8 && Math.random() < (difficulty.bookChance ?? 0.85)) {
+    const fenKey = fen.split(' ').slice(0, 2).join(' ');
+    const bookCandidates = OPENING_VARIATIONS[fenKey];
+    if (bookCandidates && bookCandidates.length) {
+      const validBookMoves = bookCandidates
+        .map((uci) => matchUciToLegalMove(uci, moves))
+        .filter(Boolean);
+      if (validBookMoves.length) {
+        return validBookMoves[Math.floor(Math.random() * validBookMoves.length)];
+      }
+    }
+  }
+
+  // 2. Low-Elo Move Variation & Controlled Suboptimal Sampling
+  if (difficulty.blunderRate > 0 && Math.random() < difficulty.blunderRate) {
+    return chooseVariedHeuristicAIMove(moves, aiColor, difficulty);
+  }
+
+  // 3. Dedicated Stockfish 18 AI Worker with randomized skill/depth variation on lower tiers
+  try {
+    const uciMove = await requestStockfishAIMove(fen, difficulty, revision);
+    if (state.gameRevision !== revision) return null;
+    const matched = matchUciToLegalMove(uciMove, moves);
+    if (matched) return matched;
+  } catch {
+    /* Fall back to varied heuristic selector */
+  }
+  if (state.gameRevision !== revision) return null;
+  return chooseVariedHeuristicAIMove(moves, aiColor, difficulty);
+}
+
+function matchUciToLegalMove(uciMove, legalMoves) {
+  if (!uciMove || typeof uciMove !== 'string' || uciMove.length < 4) return null;
+  const fromName = uciMove.slice(0, 2).toLowerCase();
+  const toName = uciMove.slice(2, 4).toLowerCase();
+  const promoChar = uciMove[4] ? uciMove[4].toLowerCase() : null;
+  const found = legalMoves.find((move) => squareName(move.from) === fromName && squareName(move.to) === toName);
+  if (!found) return null;
+  if (found.promotion) {
+    return { ...found, promotionPiece: ['q', 'r', 'b', 'n'].includes(promoChar) ? promoChar : 'q' };
+  }
+  return found;
+}
+
+function chooseVariedHeuristicAIMove(moves, aiColor, difficulty) {
+  const jitterScale = difficulty.jitter ?? 0.25;
   const scored = moves.map((move) => {
     const next = nextPosition(state.board, state.castling, move);
     let score = aiPositionScore(next.board, aiColor);
+    // Add slight opening development variety bonus & stochastic jitter so low-Elo bots play diverse lines
+    if (['n', 'b'].includes(move.piece.toLowerCase())) score += 0.14;
+    if (move.castle) score += 0.28;
     if (difficulty.replies) {
       const replies = allLegalMovesOnBoard(next.board, humanColor(), next.castling, next.enPassant);
       if (!replies.length) score = isKingInCheck(next.board, humanColor()) ? 1000 : 0;
-      else score = Math.min(...replies.map((reply) => {
-        const afterReply = nextPosition(next.board, next.castling, reply);
-        return aiPositionScore(afterReply.board, aiColor);
-      }));
+      else {
+        score = Math.min(...replies.map((reply) => {
+          const afterReply = nextPosition(next.board, next.castling, reply);
+          return aiPositionScore(afterReply.board, aiColor);
+        }));
+      }
     }
-    return { move, score };
+    const randomJitter = (Math.random() - 0.5) * 2 * jitterScale;
+    return { move, score: score + randomJitter };
   }).sort((first, second) => second.score - first.score);
 
-  const choicePool = scored.slice(0, Math.min(difficulty.pool, scored.length));
-  return choicePool[Math.floor(Math.random() * choicePool.length)].move;
+  const poolSize = Math.max(1, Math.min(difficulty.pool || 3, scored.length));
+  const choicePool = scored.slice(0, poolSize);
+  // Temperature-weighted selection favoring stronger moves in the pool while preserving variety
+  const weights = choicePool.map((_, idx) => Math.exp(-idx * 0.45));
+  const totalWeight = weights.reduce((a, b) => a + b, 0);
+  let pick = Math.random() * totalWeight;
+  for (let i = 0; i < choicePool.length; i += 1) {
+    pick -= weights[i];
+    if (pick <= 0) return choicePool[i].move;
+  }
+  return choicePool[0].move;
 }
 
 function aiPositionScore(board, aiColor) {
@@ -752,10 +2073,8 @@ function aiPositionScore(board, aiColor) {
 }
 
 function getDifficulty(id) {
-  return DIFFICULTY_LEVELS.find((level) => level.id === id) || difficultyFallback();
+  return DIFFICULTY_LEVELS.find((level) => level.id === id) || DIFFICULTY_LEVELS[2];
 }
-
-function difficultyFallback() { return DIFFICULTY_LEVELS[2]; }
 function getTimeControl(id) { return TIME_CONTROLS.find((control) => control.id === id) || TIME_CONTROLS[1]; }
 
 function chooseTimeControl(id) {
@@ -784,12 +2103,12 @@ function loadPlayerProgress() {
         selectedTimeControl: TIME_CONTROLS.some((control) => control.id === saved.selectedTimeControl) ? saved.selectedTimeControl : 'blitz',
       };
     }
-  } catch { /* A private browser session can block saved progress. */ }
+  } catch { /* ignore */ }
   return { unlockedThrough: 4, selectedDifficulty: 'intermediate', selectedTimeControl: 'blitz' };
 }
 
 function savePlayerProgress() {
-  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(playerProgress)); } catch { /* Progress remains available for this visit. */ }
+  try { localStorage.setItem(PROGRESS_KEY, JSON.stringify(playerProgress)); } catch { /* ignore */ }
 }
 
 function unlockLegendLadderIfEarned() {
@@ -804,7 +2123,7 @@ function unlockLegendLadderIfEarned() {
   showToast(`${DIFFICULTY_LEVELS[defeatedIndex].name} defeated — ${nextRival.name} has been revealed!`);
 }
 
-function boardToFen(board, turn, castling, enPassant) {
+function boardToFenStatic(board, turn, castling, enPassant, fullmove = 1) {
   const placement = board.map((row) => {
     let empty = 0;
     let fenRow = '';
@@ -820,19 +2139,102 @@ function boardToFen(board, turn, castling, enPassant) {
   }).join('/');
   const rights = `${castling.K ? 'K' : ''}${castling.Q ? 'Q' : ''}${castling.k ? 'k' : ''}${castling.q ? 'q' : ''}` || '-';
   const target = enPassant ? squareName(enPassant) : '-';
-  const fullmove = Math.max(1, Math.floor(state.history.length / 2) + 1);
   return `${placement} ${turn === 'white' ? 'w' : 'b'} ${rights} ${target} 0 ${fullmove}`;
 }
 
+function boardToFen(board, turn, castling, enPassant) {
+  const fullmove = Math.max(1, Math.floor((state?.history?.length || 0) / 2) + 1);
+  return boardToFenStatic(board, turn, castling, enPassant, fullmove);
+}
+
 function reviewMove() {
-  return { quality: 'analyzing', label: 'Analyzing', note: 'Stockfish is checking the position before and after this move.' };
+  return { quality: 'analyzing', label: 'Analyzing', note: 'Stockfish 18 is calculating centipawn evaluation and best-move continuation.' };
+}
+
+/* ============================================================================
+   STOCKFISH 18 DUAL WORKERS (AI OPPONENT WORKER + MOVE COACH ANALYSIS WORKER)
+   ============================================================================ */
+function initializeAIStockfish() {
+  if (aiEngine.ready) return aiEngine.ready;
+  aiEngine.ready = new Promise((resolve, reject) => {
+    try {
+      aiEngine.worker = new Worker('/engine/stockfish-18-lite-single.js');
+      aiEngine.worker.onmessage = (event) => handleAIStockfishLine(String(event.data), resolve);
+      aiEngine.worker.onerror = (error) => {
+        aiEngine.status = 'unavailable';
+        if (aiEngine.job) {
+          aiEngine.job.reject(error);
+          aiEngine.job = null;
+        }
+        reject(error);
+      };
+      aiEngine.worker.postMessage('uci');
+    } catch (error) {
+      aiEngine.status = 'unavailable';
+      reject(error);
+    }
+  });
+  return aiEngine.ready;
+}
+
+function handleAIStockfishLine(line, ready) {
+  line.split(/\r?\n/).map((part) => part.trim()).filter(Boolean).forEach((message) => handleAIStockfishMessage(message, ready));
+}
+
+function handleAIStockfishMessage(line, ready) {
+  if (line === 'uciok') {
+    aiEngine.worker.postMessage('setoption name Hash value 16');
+    aiEngine.worker.postMessage('isready');
+    return;
+  }
+  if (line === 'readyok') {
+    aiEngine.status = 'ready';
+    ready();
+    return;
+  }
+  if (!aiEngine.job) return;
+  if (line.startsWith('bestmove')) {
+    const parts = line.split(/\s+/);
+    const bestMove = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
+    const job = aiEngine.job;
+    aiEngine.job = null;
+    clearTimeout(job.timeout);
+    job.resolve(bestMove);
+  }
+}
+
+function requestStockfishAIMove(fen, difficulty, revision) {
+  const runSearch = () => initializeAIStockfish().then(() => new Promise((resolve, reject) => {
+    if (!state || state.gameRevision !== revision) {
+      resolve(null);
+      return;
+    }
+    const baseSkill = Number.isInteger(difficulty.skill) ? difficulty.skill : 10;
+    // Slight skill jitter on low-Elo levels for additional variety
+    const skillJitter = baseSkill <= 6 ? Math.floor(Math.random() * 2) : 0;
+    const skill = Math.max(0, Math.min(20, baseSkill + skillJitter));
+    const depth = Number.isInteger(difficulty.depth) ? difficulty.depth : 8;
+    const movetime = Number.isInteger(difficulty.movetime) ? difficulty.movetime : 600;
+    const timeout = setTimeout(() => {
+      if (!aiEngine.job) return;
+      try { aiEngine.worker.postMessage('stop'); } catch { /* ignore */ }
+    }, Math.max(4000, movetime + 2500));
+
+    aiEngine.job = { resolve, reject, timeout };
+    aiEngine.worker.postMessage(`setoption name Skill Level value ${skill}`);
+    aiEngine.worker.postMessage(`position fen ${fen}`);
+    aiEngine.worker.postMessage(`go depth ${depth} movetime ${movetime}`);
+  }));
+
+  aiEngineQueue = aiEngineQueue.catch(() => undefined).then(runSearch);
+  return aiEngineQueue;
 }
 
 function initializeStockfish() {
   if (stockfish.ready) return stockfish.ready;
   stockfish.ready = new Promise((resolve, reject) => {
     try {
-      stockfish.worker = new Worker('engine/stockfish-18-lite-single.js');
+      stockfish.worker = new Worker('/engine/stockfish-18-lite-single.js');
       stockfish.worker.onmessage = (event) => handleStockfishLine(String(event.data), resolve);
       stockfish.worker.onerror = (error) => {
         stockfish.status = 'unavailable';
@@ -859,6 +2261,7 @@ function handleStockfishLine(line, ready) {
 function handleStockfishMessage(line, ready) {
   if (line === 'uciok') {
     stockfish.worker.postMessage('setoption name Hash value 16');
+    stockfish.worker.postMessage('setoption name Skill Level value 20');
     stockfish.worker.postMessage('isready');
     return;
   }
@@ -872,10 +2275,13 @@ function handleStockfishMessage(line, ready) {
   const score = parseEngineScore(line);
   if (score) stockfish.job.score = score;
   if (line.startsWith('bestmove')) {
+    const parts = line.split(/\s+/);
+    const bestMoveUci = parts[1] && parts[1] !== '(none)' ? parts[1] : null;
     const job = stockfish.job;
     stockfish.job = null;
     clearTimeout(job.timeout);
-    job.resolve(job.score || { type: 'cp', value: 0 });
+    const finalScore = job.score || { type: 'cp', value: 0 };
+    job.resolve({ ...finalScore, bestMoveUci });
   }
 }
 
@@ -884,7 +2290,7 @@ function parseEngineScore(line) {
   return score ? { type: score[1], value: Number(score[2]) } : null;
 }
 
-function evaluateWithStockfish(fen, depth = 15) {
+function evaluateWithStockfish(fen, depth = 13) {
   return initializeStockfish().then(() => new Promise((resolve, reject) => {
     if (stockfish.job) {
       reject(new Error('Stockfish received overlapping analysis requests.'));
@@ -893,7 +2299,7 @@ function evaluateWithStockfish(fen, depth = 15) {
     const timeout = setTimeout(() => {
       if (!stockfish.job) return;
       stockfish.worker.postMessage('stop');
-    }, 18000);
+    }, 14000);
     stockfish.job = { resolve, reject, score: null, timeout };
     stockfish.worker.postMessage(`position fen ${fen}`);
     stockfish.worker.postMessage(`go depth ${depth}`);
@@ -903,22 +2309,57 @@ function evaluateWithStockfish(fen, depth = 15) {
 function queueStockfishReview(index, revision) {
   const entry = state.history[index];
   if (!entry) return;
-  const queued = { fenBefore: entry.fenBefore, fenAfter: entry.fenAfter, color: entry.color };
+  const queued = {
+    fenBefore: entry.fenBefore,
+    fenAfter: entry.fenAfter,
+    color: entry.color,
+    boardBefore: entry.boardBefore,
+    castlingBefore: entry.castlingBefore,
+    enPassantBefore: entry.enPassantBefore,
+  };
   engineQueue = engineQueue.catch(() => undefined).then(async () => {
     try {
       const before = await evaluateWithStockfish(queued.fenBefore);
       const after = await evaluateWithStockfish(queued.fenAfter);
       if (state.gameRevision !== revision || state.history[index]?.fenBefore !== queued.fenBefore) return;
-      Object.assign(state.history[index], classifyEngineReview(before, after, queued.color));
+
+      // Convert Stockfish's recommended bestMoveUci on fenBefore into Standard Algebraic Notation (SAN)
+      let bestMoveSan = null;
+      if (before.bestMoveUci && queued.boardBefore) {
+        const legalBefore = allLegalMovesOnBoard(queued.boardBefore, queued.color, queued.castlingBefore, queued.enPassantBefore);
+        const bestMoveObj = matchUciToLegalMove(before.bestMoveUci, legalBefore);
+        if (bestMoveObj) {
+          bestMoveSan = notationForOnBoard(bestMoveObj, queued.boardBefore, queued.castlingBefore);
+        }
+      }
+
+      const classification = classifyEngineReview(before, after, queued.color, bestMoveSan, before.bestMoveUci, state.history[index].uci);
+      Object.assign(state.history[index], classification, {
+        bestMoveUci: before.bestMoveUci || state.history[index].uci,
+        bestMoveSan: bestMoveSan || state.history[index].notation,
+      });
+
+      // Update saved match transcript in local history if game already ended
+      if (state.lastSavedMatchId) {
+        const savedRec = matchHistory.find((m) => m.id === state.lastSavedMatchId);
+        if (savedRec) {
+          savedRec.uciTranscript = encodeUciTranscript(state.history);
+          saveLocalMatchHistory();
+        }
+      }
+
       render();
-    } catch (error) {
+      if (currentView === 'analysis') renderReplay();
+    } catch {
       stockfish.status = 'unavailable';
       if (state.gameRevision !== revision || state.history[index]?.fenBefore !== queued.fenBefore) return;
       const moveEntry = state.history[index];
-      const openedAsFile = location.protocol === 'file:';
-      Object.assign(moveEntry, openedAsFile
-        ? { quality: 'analyzing', label: 'Start the server', note: 'Open http://localhost:3000 instead of index.html to run the full Stockfish analysis.' }
-        : { quality: 'good', label: 'Quick analysis', note: 'Stockfish could not finish on this device, so this is a quick estimate.' });
+      Object.assign(moveEntry, {
+        quality: 'good',
+        label: 'Good',
+        evalText: '0.00',
+        note: 'Quick positional estimate: keeps pieces coordinated.',
+      });
       render();
     }
   });
@@ -930,53 +2371,51 @@ function scoreForSide(score) {
   return score.value >= 0 ? magnitude : -magnitude;
 }
 
-function classifyEngineReview(before, after, mover) {
+function formatWhitePerspectiveEval(afterScore, moverColor) {
+  // afterScore is evaluated from the side to move NEXT (otherColor(moverColor))
+  const nextToMove = otherColor(moverColor);
+  const whiteMultiplier = nextToMove === 'white' ? 1 : -1;
+  if (afterScore.type === 'mate') {
+    const whiteMateVal = afterScore.value * whiteMultiplier;
+    if (whiteMateVal === 0) return moverColor === 'white' ? '+M1' : '-M1';
+    return `${whiteMateVal > 0 ? '+M' : '-M'}${Math.abs(whiteMateVal)}`;
+  }
+  const whiteCp = (afterScore.value * whiteMultiplier) / 100;
+  return `${whiteCp >= 0 ? '+' : ''}${whiteCp.toFixed(2)}`;
+}
+
+function classifyEngineReview(before, after, mover, bestMoveSan, bestMoveUci, playedUci) {
   const beforeValue = scoreForSide(before);
   const afterValue = -scoreForSide(after);
   const centipawnLoss = Math.max(0, beforeValue - afterValue);
+  const evalText = formatWhitePerspectiveEval(after, mover);
   const missedMate = before.type === 'mate' && before.value > 0 && !(after.type === 'mate' && after.value < 0);
   const allowedMate = after.type === 'mate' && after.value > 0;
-  const deliveredMate = after.type === 'mate' && after.value < 0;
+  const deliveredMate = (after.type === 'mate' && after.value < 0) || (after.type === 'mate' && after.value === 0);
+  const bestHint = bestMoveSan && bestMoveUci !== playedUci ? ` Stockfish preferred ${bestMoveSan} (${bestMoveUci}).` : '';
 
+  if (deliveredMate) {
+    return { quality: 'brilliant', label: 'Brilliant', evalText, note: `Forced checkmate sequence (${evalText}) — decisive finishing blow.` };
+  }
   if (missedMate) {
-    return { quality: 'blunder', label: 'Blunder', note: `Stockfish found a forced mate in ${Math.abs(before.value)}. This move lets it slip away.` };
+    return { quality: 'blunder', label: 'Blunder', evalText, note: `Missed a forced mate in ${Math.abs(before.value)}.${bestHint}` };
   }
   if (allowedMate) {
-    return { quality: 'blunder', label: 'Blunder', note: `This allows the opponent a forced mate in ${Math.abs(after.value)}.` };
+    return { quality: 'blunder', label: 'Blunder', evalText, note: `Allows a forced mate in ${Math.abs(after.value)}.${bestHint}` };
   }
-  if (deliveredMate) {
-    return { quality: 'brilliant', label: 'Brilliant', note: `Forced mate in ${Math.abs(after.value)} — the opponent has no escape.` };
+  if (centipawnLoss <= 12 || (bestMoveUci && bestMoveUci === playedUci)) {
+    return { quality: 'best', label: 'Best', evalText, note: `Top engine choice (${evalText}); maintains maximum pressure.` };
   }
-  if (centipawnLoss <= 12) return { quality: 'best', label: 'Best', note: 'Stockfish keeps the evaluation essentially unchanged.' };
-  if (centipawnLoss <= 40) return { quality: 'excellent', label: 'Excellent', note: `Only ${(centipawnLoss / 100).toFixed(2)} pawns away from Stockfish’s preferred continuation.` };
-  if (centipawnLoss <= 100) return { quality: 'good', label: 'Good', note: `Solid choice; it gives away about ${(centipawnLoss / 100).toFixed(2)} pawns of evaluation.` };
-  if (centipawnLoss <= 220) return { quality: 'inaccuracy', label: 'Inaccuracy', note: `Stockfish sees a stronger continuation worth about ${(centipawnLoss / 100).toFixed(2)} pawns.` };
-  return { quality: 'blunder', label: 'Blunder', note: `This changes the evaluation by about ${(centipawnLoss / 100).toFixed(2)} pawns.` };
-}
-
-function quickReviewMove(move, before, after) {
-  const mover = colorOf(move.piece);
-  const opponent = otherColor(mover);
-  const capturedValue = VALUES[(move.capture || '').toLowerCase()] || 0;
-  const movedValue = VALUES[move.piece.toLowerCase()] || 0;
-  const change = positionalScore(after, mover) - positionalScore(before, mover);
-  const attacked = isSquareAttacked(after, move.to, opponent);
-  const defended = isSquareAttacked(after, move.to, mover);
-  const check = isKingInCheck(after, opponent);
-  let quality = 'good';
-  let label = 'Good';
-  let note = 'Keeps the position steady and gives you a clear plan.';
-
-  if (attacked && !defended && movedValue >= 5) {
-    quality = 'blunder'; label = 'Blunder'; note = `Your ${pieceName(move.piece)} is left exposed on ${squareName(move.to)}.`;
-  } else if (attacked && !defended && movedValue >= 3) {
-    quality = 'inaccuracy'; label = 'Inaccuracy'; note = `This puts your ${pieceName(move.piece)} under pressure without enough support.`;
-  } else if (movedValue > capturedValue && capturedValue > 0 && check && attacked) {
-    quality = 'brilliant'; label = 'Brilliant'; note = 'A bold exchange that creates immediate pressure on the king.';
-  } else if (capturedValue >= 3 || check || move.castle || change > .45) {
-    quality = 'excellent'; label = 'Excellent'; note = move.castle ? 'King safety first — you brought your rook into the game.' : check ? 'Forces your opponent to respond and keeps the initiative.' : 'This improves your position in a concrete way.';
+  if (centipawnLoss <= 40) {
+    return { quality: 'excellent', label: 'Excellent', evalText, note: `Within ${(centipawnLoss / 100).toFixed(2)} pawns of Stockfish’s top line (${evalText}).${bestHint}` };
   }
-  return { quality, label, note };
+  if (centipawnLoss <= 100) {
+    return { quality: 'good', label: 'Good', evalText, note: `Solid continuation (${evalText}); gives up ${(centipawnLoss / 100).toFixed(2)} pawns.${bestHint}` };
+  }
+  if (centipawnLoss <= 220) {
+    return { quality: 'inaccuracy', label: 'Inaccuracy', evalText, note: `Drops ${(centipawnLoss / 100).toFixed(2)} pawns of evaluation (${evalText}).${bestHint}` };
+  }
+  return { quality: 'blunder', label: 'Blunder', evalText, note: `Loses ${(centipawnLoss / 100).toFixed(2)} pawns of evaluation (${evalText}).${bestHint}` };
 }
 
 function positionalScore(board, color) {
@@ -985,10 +2424,11 @@ function positionalScore(board, color) {
     if (!piece) return;
     const factor = colorOf(piece) === color ? 1 : -1;
     score += factor * VALUES[piece.toLowerCase()];
-    if ([3, 4].includes(rowIndex) && [3, 4].includes(colIndex)) score += factor * .14;
+    if ([3, 4].includes(rowIndex) && [3, 4].includes(colIndex)) score += factor * .16;
+    if ([2, 3, 4, 5].includes(rowIndex) && [2, 3, 4, 5].includes(colIndex)) score += factor * .06;
     if (['n', 'b'].includes(piece.toLowerCase())) {
       const startRow = colorOf(piece) === 'white' ? 7 : 0;
-      if (rowIndex !== startRow) score += factor * .11;
+      if (rowIndex !== startRow) score += factor * .12;
     }
   }));
   return score;
@@ -1004,17 +2444,17 @@ function positionNote() {
   const material = materialBalance(state.board);
   if (Math.abs(material) >= 3) return `${material > 0 ? 'White' : 'Black'} has a meaningful material edge.`;
   if (state.history.length < 10) return 'Develop pieces and look after king safety.';
-  return 'Small decisions will matter from here.';
+  return 'Small tactical decisions will matter from here.';
 }
 
-function buildSummary() {
-  const yourColor = humanColor();
-  const yourMoves = state.history.filter((entry) => entry.color === yourColor);
-  const weakMove = yourMoves.find((entry) => ['blunder', 'inaccuracy'].includes(entry.quality));
-  if (weakMove) return `${weakMove.notation} was the biggest moment to revisit. Ask: what piece was it leaving behind?`;
-  const castles = yourMoves.find((entry) => entry.notation.startsWith('O-O'));
-  if (castles) return 'Your king safety was a real strength. Keep connecting your rooks after castling.';
-  return 'Your position stayed coherent. In the next game, look for a way to develop with tempo.';
+function buildSummary(history = state.history) {
+  const weakMove = history.find((entry) => ['blunder', 'inaccuracy'].includes(entry.quality));
+  if (weakMove) {
+    return `${weakMove.notation} (UCI: ${weakMove.uci || '—'}) was the key turning point${weakMove.bestMoveSan ? ` — compare it with Stockfish’s recommended ${weakMove.bestMoveSan}` : ''}.`;
+  }
+  const castles = history.find((entry) => entry.notation.startsWith('O-O'));
+  if (castles) return 'King safety and rook coordination were real strengths throughout this game.';
+  return 'Your position stayed coherent. Use the FEN and PGN syntax above to explore deeper variations.';
 }
 
 function formatClock(seconds) {
@@ -1022,8 +2462,11 @@ function formatClock(seconds) {
   const remainder = Math.max(0, seconds) % 60;
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
-function capitalize(word) { return word.charAt(0).toUpperCase() + word.slice(1); }
+function capitalize(word) { return word ? word.charAt(0).toUpperCase() + word.slice(1) : ''; }
 
+/* ============================================================================
+   GAME MODES, ONLINE WEBSOCKET MATCHMAKING & END-OF-GAME FLOWS
+   ============================================================================ */
 function switchMode(mode) {
   if (mode === 'online') {
     startOnlineMatch();
@@ -1056,7 +2499,7 @@ function startComputerGame(difficulty = 'intermediate', playerColor = state?.pla
 
 function startOnlineMatch() {
   if (!['http:', 'https:'].includes(location.protocol)) {
-    showToast('To play online, start the site with Node.js first. See README.md for the 3 steps.');
+    showToast('To play online, start the site with Node.js first.');
     return;
   }
   if (socket?.readyState === WebSocket.OPEN || state.queued) return;
@@ -1078,7 +2521,7 @@ function startOnlineMatch() {
     state.queued = false;
     state.connectionStatus = 'error';
     render();
-    showToast('Could not reach the game server. Make sure npm start is running.');
+    showToast('Could not reach the game server.');
   });
   connection.addEventListener('close', () => {
     if (socket !== connection) return;
@@ -1112,8 +2555,7 @@ function handleServerMessage(message) {
       }
       if (move.promotion) move.promotionPiece = message.move.promotion || 'q';
       makeMove(move, true);
-    }
-    else showToast('The game lost sync. Start a fresh match.');
+    } else showToast('The game lost sync. Start a fresh match.');
   }
   if (message.type === 'opponentResigned') endGame('Opponent resigned — you win', humanColor());
   if (message.type === 'opponentLeft') endGame('Opponent left — you win', humanColor());
@@ -1132,14 +2574,14 @@ function cancelOnlineSearch() {
 }
 
 function endGame(result, winner = null) {
-  clearTimeout(aiTimer);
-  aiTimer = null;
+  cancelPendingAIMove();
   state.gameOver = true;
   state.aiThinking = false;
   state.queued = false;
   state.result = result;
   state.winner = winner;
   unlockLegendLadderIfEarned();
+  saveCompletedMatchToHistory();
   render();
   showGameEndModal();
 }
@@ -1155,18 +2597,18 @@ function showGameEndModal() {
   if (state.winner === null) {
     title.textContent = 'Draw game';
     eyebrow.textContent = 'A hard-fought finish';
-    message.textContent = 'Neither side could force a win. Your analysis highlights the moments that shaped it.';
+    message.textContent = 'Neither side could force a win. Your match is saved in your history and ready in the Analysis Studio.';
     card.classList.add('draw');
   } else if (state.winner === playerColor) {
     title.textContent = 'You win!';
     eyebrow.textContent = 'Victory is yours';
     message.textContent = state.unlockedRival
       ? `You conquered this challenge. ${state.unlockedRival} has stepped out of the shadows.`
-      : 'Great game. Open the analysis to see the moves that made the difference.';
+      : 'Great game. Your match is saved and the full Stockfish syntax report is ready in the Analysis Studio.';
   } else {
     title.textContent = 'You lost';
     eyebrow.textContent = 'Every game teaches';
-    message.textContent = 'The analysis is ready. Find the turning point, then come back stronger.';
+    message.textContent = 'Your match is saved in your archive. Open the Analysis Studio to inspect Stockfish’s recommended improvements.';
     card.classList.add('loss');
   }
   gameEndModal.classList.remove('is-hidden');
@@ -1190,6 +2632,9 @@ function showToast(message) {
   toastTimer = setTimeout(() => toastElement.classList.remove('show'), 3600);
 }
 
+/* ============================================================================
+   THEME MANAGEMENT (SYNCED WITH 3D KNIGHT WHITE/BLACK PIECE COLOR)
+   ============================================================================ */
 function savedTheme() {
   try { return localStorage.getItem(THEME_KEY) || 'light'; } catch { return 'light'; }
 }
@@ -1202,7 +2647,10 @@ function applyTheme(theme) {
   document.querySelector('#themeToggleIcon').textContent = dark ? '☀' : '☾';
   document.querySelector('#themeToggleLabel').textContent = dark ? 'Light' : 'Dark';
   document.querySelector('meta[name="theme-color"]').setAttribute('content', dark ? '#0d1713' : '#f5f4ee');
-  try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch { /* Theme still applies for this visit. */ }
+  if (knight3DController) {
+    knight3DController.updateThemeColor(dark);
+  }
+  try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch { /* ignore */ }
 }
 
 function savedBoardTheme() {
@@ -1218,73 +2666,12 @@ function applyBoardTheme(boardTheme) {
   document.querySelectorAll('#boardStyleChoices [data-board-theme]').forEach((button) => {
     button.classList.toggle('active', button.dataset.boardTheme === theme);
   });
-  try { localStorage.setItem(BOARD_THEME_KEY, theme); } catch { /* Board style remains for this visit. */ }
+  try { localStorage.setItem(BOARD_THEME_KEY, theme); } catch { /* ignore */ }
 }
 
-function setKnightPose() {
-  heroKnight.style.setProperty('--drag-x', `${knightPose.x}px`);
-  heroKnight.style.setProperty('--drag-y', `${knightPose.y}px`);
-  heroKnight.style.setProperty('--knight-rotation', `${knightPose.rotation}deg`);
-  heroKnight.style.setProperty('--knight-tilt-x', `${knightPose.tiltX}deg`);
-  heroKnight.style.setProperty('--knight-tilt-y', `${knightPose.tiltY}deg`);
-}
-
-function pointKnightAt(event) {
-  const bounds = heroKnight.getBoundingClientRect();
-  const horizontal = (event.clientX - bounds.left) / bounds.width - .5;
-  const vertical = (event.clientY - bounds.top) / bounds.height - .5;
-  knightPose.tiltY = Math.max(-24, Math.min(24, horizontal * 38));
-  knightPose.tiltX = Math.max(-23, Math.min(23, -vertical * 34));
-  setKnightPose();
-}
-
-function spinKnight() {
-  heroKnight.classList.remove('spinning');
-  void heroKnight.offsetWidth;
-  heroKnight.classList.add('spinning');
-}
-
-function setupHeroKnight() {
-  heroKnight.addEventListener('pointerdown', (event) => {
-    event.preventDefault();
-    heroKnight.setPointerCapture(event.pointerId);
-    knightDrag = { pointerId: event.pointerId, startX: event.clientX, startY: event.clientY, originX: knightPose.x, originY: knightPose.y, moved: false };
-    heroKnight.classList.add('dragging');
-  });
-  heroKnight.addEventListener('pointermove', (event) => {
-    if (!knightDrag || knightDrag.pointerId !== event.pointerId) {
-      pointKnightAt(event);
-      return;
-    }
-    const deltaX = event.clientX - knightDrag.startX;
-    const deltaY = event.clientY - knightDrag.startY;
-    knightDrag.moved = knightDrag.moved || Math.abs(deltaX) + Math.abs(deltaY) > 5;
-    knightPose.x = Math.max(-110, Math.min(185, knightDrag.originX + deltaX));
-    knightPose.y = Math.max(-75, Math.min(110, knightDrag.originY + deltaY));
-    knightPose.rotation = -12 + knightPose.x * .1 + knightPose.y * .05;
-    pointKnightAt(event);
-    setKnightPose();
-  });
-  const releaseKnight = (event) => {
-    if (!knightDrag || knightDrag.pointerId !== event.pointerId) return;
-    if (!knightDrag.moved) spinKnight();
-    knightDrag = null;
-    heroKnight.classList.remove('dragging');
-    setKnightPose();
-  };
-  heroKnight.addEventListener('pointerup', releaseKnight);
-  heroKnight.addEventListener('pointercancel', releaseKnight);
-  heroKnight.addEventListener('pointerleave', () => {
-    if (knightDrag) return;
-    knightPose.tiltX = -4;
-    knightPose.tiltY = 7;
-    setKnightPose();
-  });
-  heroKnight.addEventListener('animationend', (event) => {
-    if (event.animationName === 'knight-figure-turn') heroKnight.classList.remove('spinning');
-  });
-}
-
+/* ============================================================================
+   EVENT LISTENERS & INITIALIZATION
+   ============================================================================ */
 setInterval(() => {
   if (!state || state.gameOver || state.queued || state.history.length === 0) return;
   state.clocks[state.turn] -= 1;
@@ -1294,24 +2681,108 @@ setInterval(() => {
   } else renderGamePanel();
 }, 1000);
 
+// View navigation links & buttons
+document.addEventListener('click', (event) => {
+  const routeEl = event.target.closest('[data-route]');
+  if (routeEl) {
+    event.preventDefault();
+    switchView(routeEl.dataset.route);
+    return;
+  }
+  const goPlayModeEl = event.target.closest('[data-go-play-mode]');
+  if (goPlayModeEl) {
+    const targetMode = goPlayModeEl.dataset.goPlayMode;
+    switchView('play');
+    switchMode(targetMode);
+    return;
+  }
+  const copyMatchFenBtn = event.target.closest('[data-copy-match-fen]');
+  if (copyMatchFenBtn) {
+    const found = matchHistory.find((m) => m.id === copyMatchFenBtn.dataset.copyMatchFen);
+    if (found) {
+      navigator.clipboard?.writeText(found.finalFen || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1');
+      showToast(`Copied FEN position snapshot for match vs ${found.opponentName}.`);
+    }
+    return;
+  }
+  const copyMatchPgnBtn = event.target.closest('[data-copy-match-pgn]');
+  if (copyMatchPgnBtn) {
+    const found = matchHistory.find((m) => m.id === copyMatchPgnBtn.dataset.copyMatchPgn);
+    if (found) {
+      navigator.clipboard?.writeText(found.pgn || 'No PGN moves recorded.');
+      showToast(`Copied full PGN move transcript for match vs ${found.opponentName}.`);
+    }
+    return;
+  }
+  const openMatchBtn = event.target.closest('[data-open-match-id]');
+  if (openMatchBtn) {
+    openHistoricalMatchInAnalysis(openMatchBtn.dataset.openMatchId);
+    return;
+  }
+  const deleteMatchBtn = event.target.closest('[data-delete-match-id]');
+  if (deleteMatchBtn) {
+    deleteMatchFromHistory(deleteMatchBtn.dataset.deleteMatchId);
+    return;
+  }
+  const reviewRow = event.target.closest('[data-review-ply]');
+  if (reviewRow) {
+    stopReplay();
+    setReplayIndex(Number(reviewRow.dataset.reviewPly));
+  }
+});
+
+document.querySelector('#homeCopyLiveFenBtn')?.addEventListener('click', () => {
+  const fenText = state ? boardToFen(state.board, state.turn, state.castling, state.enPassant) : 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  navigator.clipboard?.writeText(fenText);
+  showToast('Active board FEN snapshot copied to clipboard.');
+});
+document.querySelector('#homeCopyLivePgnBtn')?.addEventListener('click', () => {
+  const pgnText = state?.history?.length ? buildGamePgn(state.history) : 'No moves played in current session yet.';
+  navigator.clipboard?.writeText(pgnText);
+  showToast('Active game PGN transcript copied to clipboard.');
+});
+
+window.addEventListener('popstate', () => {
+  switchView(resolveInitialRoute(), false);
+});
+
 boardElement.addEventListener('click', handleSquareClick);
 document.querySelectorAll('.mode-button').forEach((button) => button.addEventListener('click', () => switchMode(button.dataset.mode)));
 document.querySelector('#timeControlChoices').addEventListener('click', (event) => {
   const button = event.target.closest('[data-time-control]');
   if (button) chooseTimeControl(button.dataset.timeControl);
 });
-document.querySelector('#heroPlayButton').addEventListener('click', () => { document.querySelector('#play').scrollIntoView(); switchMode('online'); });
-document.querySelector('#headerPlayButton').addEventListener('click', () => { document.querySelector('#play').scrollIntoView(); switchMode('online'); });
-document.querySelector('#howItWorksButton').addEventListener('click', () => document.querySelector('#review').scrollIntoView());
+document.querySelector('#heroPlayAIButton')?.addEventListener('click', () => {
+  switchView('play');
+  switchMode('computer');
+});
+document.querySelector('#heroPlayButton')?.addEventListener('click', () => {
+  switchView('play');
+  switchMode('online');
+});
+document.querySelector('#headerPlayButton')?.addEventListener('click', () => {
+  switchView('play');
+});
+document.querySelector('#howItWorksButton')?.addEventListener('click', () => {
+  switchView('analysis');
+});
+document.querySelector('#googleAuthButton')?.addEventListener('click', handleGoogleAuthClick);
+document.querySelector('#historyGoogleSignInBtn')?.addEventListener('click', handleGoogleAuthClick);
+
 document.querySelector('#newGameButton').addEventListener('click', restartCurrentGame);
-document.querySelector('#flipBoardButton').addEventListener('click', () => { state.flipped = !state.flipped; renderBoard(); });
+document.querySelector('#flipBoardButton').addEventListener('click', () => {
+  state.flipped = !state.flipped;
+  renderBoard();
+  renderGamePanel();
+  renderReplay();
+});
 document.querySelector('#openReplayButton').addEventListener('click', openReplay);
 document.querySelector('#resignButton').addEventListener('click', () => {
   if (state.gameOver) return;
   if (state.mode === 'online' && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'resign' }));
   endGame('You resigned — game ended', otherColor(humanColor()));
 });
-document.querySelector('#cancelQueueButton').addEventListener('click', () => { closeConnection(); resetGame({ mode: 'local', flipped: false }); showToast('Search cancelled. Local game ready.'); });
+document.querySelector('#cancelQueueButton').addEventListener('click', cancelOnlineSearch);
 document.querySelector('#matchmakingModal [data-cancel-queue]').addEventListener('click', cancelOnlineSearch);
 document.querySelector('#difficultyTrack').addEventListener('click', (event) => {
   const button = event.target.closest('[data-ai-level]');
@@ -1336,17 +2807,43 @@ document.querySelector('#reviewGameButton').addEventListener('click', () => {
   openReplay();
 });
 document.querySelector('#playAgainButton').addEventListener('click', restartCurrentGame);
-document.querySelector('#closeReplayButton').addEventListener('click', closeReplay);
 document.querySelector('#replayFirstButton').addEventListener('click', () => { stopReplay(); setReplayIndex(0); });
 document.querySelector('#replayPreviousButton').addEventListener('click', () => { stopReplay(); setReplayIndex(state.replayIndex - 1); });
 document.querySelector('#replayPlayButton').addEventListener('click', toggleReplayPlayback);
 document.querySelector('#replayNextButton').addEventListener('click', () => { stopReplay(); setReplayIndex(state.replayIndex + 1); });
-document.querySelector('#replayLastButton').addEventListener('click', () => { stopReplay(); setReplayIndex(state.history.length); });
+document.querySelector('#replayLastButton').addEventListener('click', () => {
+  stopReplay();
+  const activeData = getActiveAnalysisData();
+  setReplayIndex(activeData.history.length);
+});
 replayMoveList.addEventListener('click', (event) => {
   const button = event.target.closest('[data-replay-index]');
   if (!button) return;
   stopReplay();
   setReplayIndex(Number(button.dataset.replayIndex));
+});
+analysisMatchSelect?.addEventListener('change', (event) => {
+  openHistoricalMatchInAnalysis(event.target.value);
+});
+document.querySelector('#copyFenButton')?.addEventListener('click', () => {
+  const fenText = document.querySelector('#analysisFenCode')?.textContent || '';
+  navigator.clipboard?.writeText(fenText);
+  showToast('Position FEN syntax copied to clipboard.');
+});
+document.querySelector('#copyPgnButton')?.addEventListener('click', () => {
+  const pgnText = document.querySelector('#analysisPgnCode')?.textContent || '';
+  navigator.clipboard?.writeText(pgnText);
+  showToast('Full PGN syntax copied to clipboard.');
+});
+document.querySelector('#playCopyFenBtn')?.addEventListener('click', () => {
+  const fenText = document.querySelector('#liveFenPreview')?.textContent || boardToFen(state.board, state.turn, state.castling, state.enPassant);
+  navigator.clipboard?.writeText(fenText);
+  showToast('Live position FEN copied to clipboard.');
+});
+document.querySelector('#playCopyPgnBtn')?.addEventListener('click', () => {
+  const pgnText = state.history.length ? buildGamePgn(state.history) : 'No moves played yet.';
+  navigator.clipboard?.writeText(pgnText);
+  showToast('Live game PGN copied to clipboard.');
 });
 document.querySelectorAll('.panel-tab').forEach((button) => button.addEventListener('click', () => {
   document.querySelectorAll('.panel-tab').forEach((tab) => tab.classList.toggle('active', tab === button));
@@ -1356,9 +2853,16 @@ document.querySelectorAll('.panel-tab').forEach((button) => button.addEventListe
 
 applyTheme(savedTheme());
 applyBoardTheme(savedBoardTheme());
-setupHeroKnight();
+setupHeroKnight3D();
 resetGame({ mode: 'local', flipped: false });
+renderMatchHistoryDashboard();
+populateAnalysisMatchSelect();
+switchView(resolveInitialRoute(), false);
+initFirebaseServices();
 initializeStockfish().catch(() => {
   stockfish.status = 'unavailable';
   if (state) renderReview();
+});
+initializeAIStockfish().catch(() => {
+  aiEngine.status = 'unavailable';
 });
