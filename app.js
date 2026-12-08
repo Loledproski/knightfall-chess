@@ -85,7 +85,9 @@ const captureCallout = document.querySelector('#captureCallout');
 const promotionPicker = document.querySelector('#promotionPicker');
 const promotionCelebration = document.querySelector('#promotionCelebration');
 const checkAlert = document.querySelector('#checkAlert');
+const playTacticalFxLayer = document.querySelector('#playTacticalFxLayer');
 const replayBoard = document.querySelector('#replayBoard');
+const replayTacticalFxLayer = document.querySelector('#replayTacticalFxLayer');
 const replayMoveList = document.querySelector('#replayMoveList');
 const replayMoveMeta = document.querySelector('#replayMoveMeta');
 const replayPlayButton = document.querySelector('#replayPlayButton');
@@ -99,6 +101,7 @@ let aiTimer = null;
 let captureTimer = null;
 let promotionTimer = null;
 let checkTimer = null;
+let tacticalFxTimer = null;
 let replayTimer = null;
 let playerProgress = loadPlayerProgress();
 let matchHistory = loadLocalMatchHistory();
@@ -341,13 +344,16 @@ function reconstructSessionFromRecord(record) {
     const legal = allLegalMovesOnBoard(board, turn, castling, enPassant);
     const move = matchUciToLegalMove(uci, legal);
     if (!move) return;
+    const boardBefore = cloneBoard(board);
     const fenBefore = boardToFenStatic(board, turn, castling, enPassant, Math.floor(idx / 2) + 1);
     const notation = notationForOnBoard(move, board, castling);
     const next = nextPosition(board, castling, move);
+    const prevEntry = history.at(-1) || null;
+    const mover = turn;
+    const tacticalEvents = analyzeTacticalEvents(move, boardBefore, next.board, prevEntry, mover, notation, next.captured);
     board = next.board;
     castling = next.castling;
     enPassant = next.enPassant;
-    const mover = turn;
     turn = otherColor(turn);
     const fenAfter = boardToFenStatic(board, turn, castling, enPassant, Math.floor((idx + 1) / 2) + 1);
     history.push({
@@ -356,6 +362,10 @@ function reconstructSessionFromRecord(record) {
       color: mover,
       fenBefore,
       fenAfter,
+      capturedPiece: next.captured || null,
+      fromSquare: { ...move.from },
+      toSquare: { ...move.to },
+      tacticalEvents,
       quality: quality || 'good',
       label: label || 'Good',
       evalText: evalText || '0.00',
@@ -520,21 +530,27 @@ function renderMatchHistoryDashboard() {
     const dateStr = new Date(match.playedAtMs || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
     const outcomeLabel = match.result === 'win' ? 'Victory' : match.result === 'loss' ? 'Defeat' : 'Draw';
     return `<article class="history-item">
-      <div>
+      <div class="history-item-top-row">
         <div class="history-item-title">
           <span class="history-outcome ${match.result}">${outcomeLabel}</span>
-          <span>·</span>
-          <span>vs ${escapeHtml(match.opponentName)}</span>
+          <strong class="history-opponent-name">vs ${escapeHtml(match.opponentName)}</strong>
         </div>
-        <div class="history-item-meta">
-          ${escapeHtml(match.opponentElo)} · Played as ${capitalize(match.playerColor)} · ${match.moveCount} plies · ${dateStr}
-        </div>
+        <span class="history-elo-badge">${escapeHtml(match.opponentElo)}</span>
       </div>
-      <div class="history-item-actions">
-        <button type="button" class="history-copy-btn" data-copy-match-fen="${escapeHtml(match.id)}" title="Copy Forsyth–Edwards Notation (final board position snapshot)">Copy FEN</button>
-        <button type="button" class="history-copy-btn" data-copy-match-pgn="${escapeHtml(match.id)}" title="Copy Portable Game Notation (full move-by-move game record)">Copy PGN</button>
-        <button type="button" class="history-analyze-btn" data-open-match-id="${escapeHtml(match.id)}">Open Analysis ↗</button>
-        <button type="button" class="history-delete-btn" data-delete-match-id="${escapeHtml(match.id)}" aria-label="Delete match" title="Remove match">×</button>
+      <div class="history-item-bottom-row">
+        <div class="history-item-meta">
+          <span>Played as <strong>${capitalize(match.playerColor)}</strong></span>
+          <span class="history-meta-sep" aria-hidden="true">·</span>
+          <span><strong>${match.moveCount}</strong> plies</span>
+          <span class="history-meta-sep" aria-hidden="true">·</span>
+          <span>${dateStr}</span>
+        </div>
+        <div class="history-item-actions">
+          <button type="button" class="history-copy-btn" data-copy-match-fen="${escapeHtml(match.id)}" title="Copy Forsyth–Edwards Notation (final board position snapshot)">Copy FEN</button>
+          <button type="button" class="history-copy-btn" data-copy-match-pgn="${escapeHtml(match.id)}" title="Copy Portable Game Notation (full move-by-move game record)">Copy PGN</button>
+          <button type="button" class="history-analyze-btn" data-open-match-id="${escapeHtml(match.id)}">Open Analysis ↗</button>
+          <button type="button" class="history-delete-btn" data-delete-match-id="${escapeHtml(match.id)}" aria-label="Delete match" title="Remove match">×</button>
+        </div>
       </div>
     </article>`;
   };
@@ -1073,6 +1089,55 @@ function setupHeroKnight3D() {
     requestRender();
   });
 
+  // Two-finger touch drag on mobile/tablet moves the 3D emblem across the stage
+  let twoFingerStart = null;
+  heroKnight.addEventListener('touchstart', (event) => {
+    if (event.touches.length === 2) {
+      activePointer = null;
+      const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
+      const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+      twoFingerStart = {
+        x: midX,
+        y: midY,
+        originX: stageOffset.x,
+        originY: stageOffset.y,
+      };
+    }
+  }, { passive: true });
+
+  heroKnight.addEventListener('touchmove', (event) => {
+    if (event.touches.length === 2 && twoFingerStart) {
+      const midX = (event.touches[0].clientX + event.touches[1].clientX) / 2;
+      const midY = (event.touches[0].clientY + event.touches[1].clientY) / 2;
+      stageOffset.x = Math.max(-140, Math.min(140, twoFingerStart.originX + (midX - twoFingerStart.x)));
+      stageOffset.y = Math.max(-100, Math.min(100, twoFingerStart.originY + (midY - twoFingerStart.y)));
+      applyStagePosition();
+    }
+  }, { passive: true });
+
+  heroKnight.addEventListener('touchend', (event) => {
+    if (event.touches.length < 2) {
+      twoFingerStart = null;
+    }
+  }, { passive: true });
+
+  // Automatically resize Three.js canvas when switching between mobile, tablet, and desktop viewports
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.round(entry.contentRect.width);
+        const h = Math.round(entry.contentRect.height);
+        if (w > 40 && h > 40) {
+          camera.aspect = w / h;
+          camera.updateProjectionMatrix();
+          renderer.setSize(w, h);
+          requestRender();
+        }
+      }
+    });
+    ro.observe(heroKnight);
+  }
+
   if (!isSoftwareGl) {
     renderer.compile(scene, camera);
   }
@@ -1114,10 +1179,12 @@ function resetGame(options = {}) {
   clearTimeout(captureTimer);
   clearTimeout(promotionTimer);
   clearTimeout(checkTimer);
+  clearTimeout(tacticalFxTimer);
   clearInterval(replayTimer);
   captureTimer = null;
   promotionTimer = null;
   checkTimer = null;
+  tacticalFxTimer = null;
   replayTimer = null;
   gameEndModal.classList.add('is-hidden');
   const nextMode = options.mode || state?.mode || 'local';
@@ -1150,6 +1217,7 @@ function resetGame(options = {}) {
     promotionEvent: null,
     checkEvent: null,
     captureEvent: null,
+    activeTacticalFx: null,
     unlockedRival: null,
     queued: false,
     gameOver: false,
@@ -1251,18 +1319,11 @@ function renderPromotionPicker() {
 }
 
 function renderBoardEffects() {
-  const captured = state.captureEvent;
-  captureCallout.classList.toggle('is-hidden', !captured);
-  if (captured) {
-    const capturedColor = colorOf(captured.piece);
-    captureCallout.innerHTML = `<span class="captured-icon">${PIECES[captured.piece]}</span><span><strong>${capitalize(capturedColor)} ${pieceName(captured.piece)} captured</strong><small>${capitalize(captured.by)} takes an important piece.</small></span>`;
-  }
+  captureCallout?.classList.add('is-hidden');
+  checkAlert?.classList.add('is-hidden');
   promotionCelebration.classList.toggle('is-hidden', !state.promotionEvent);
   if (state.promotionEvent) promotionCelebration.textContent = PIECES[state.promotionEvent.piece];
-  checkAlert.classList.toggle('is-hidden', !state.checkEvent);
-  if (state.checkEvent) {
-    checkAlert.innerHTML = `CHECK!<small>${state.checkEvent.by === humanColor() ? 'You give check' : 'Your king is under attack'}</small>`;
-  }
+  renderTacticalFxLayer(playTacticalFxLayer, state.activeTacticalFx, state.flipped);
 }
 
 function renderBoard() {
@@ -1341,58 +1402,214 @@ function formatDualSideEval(evalText, boardForFallback) {
   };
 }
 
+function applyPieceSideTheme(element, sideColor) {
+  if (!element) return;
+  element.classList.toggle('piece-side-white', sideColor === 'white');
+  element.classList.toggle('piece-side-black', sideColor === 'black');
+}
+
 function updateDualEvalBarUI(prefix, evalText, flipped, boardForFallback) {
-  const wrap = document.querySelector(`#${prefix}EvalBarWrap`);
-  const fill = document.querySelector(`#${prefix}EvalFill`);
-  const topStat = document.querySelector(`#${prefix}EvalTopStat`);
-  const bottomStat = document.querySelector(`#${prefix}EvalBottomStat`);
   const stats = formatDualSideEval(evalText, boardForFallback);
 
-  if (wrap) wrap.classList.toggle('flipped-eval', Boolean(flipped));
-  if (fill) fill.style.height = `${stats.whitePercent}%`;
-
-  // When not flipped: Black is at top of board, White is at bottom of board.
-  // When flipped: White is at top of board, Black is at bottom of board.
-  if (topStat) {
-    topStat.textContent = flipped ? stats.whiteShort : stats.blackShort;
-    topStat.title = flipped ? stats.whiteLong : stats.blackLong;
-  }
-  if (bottomStat) {
-    bottomStat.textContent = flipped ? stats.blackShort : stats.whiteShort;
-    bottomStat.title = flipped ? stats.blackLong : stats.whiteLong;
-  }
-
   if (prefix === 'play') {
+    const topAvatar = document.querySelector('#topPlayerAvatar');
+    const bottomAvatar = document.querySelector('#bottomPlayerAvatar');
     const topPill = document.querySelector('#topPlayerEvalPill');
     const bottomPill = document.querySelector('#bottomPlayerEvalPill');
-    const playerColor = humanColor();
-    const opponentColor = otherColor(playerColor);
+    const bottomColor = state.mode === 'local' ? (state.flipped ? 'black' : 'white') : humanColor();
+    const topColor = otherColor(bottomColor);
+
+    applyPieceSideTheme(topAvatar, topColor);
+    applyPieceSideTheme(bottomAvatar, bottomColor);
+    applyPieceSideTheme(topPill, topColor);
+    applyPieceSideTheme(bottomPill, bottomColor);
+
     if (topPill) {
-      topPill.textContent = opponentColor === 'black' ? stats.blackLong : stats.whiteLong;
+      topPill.textContent = topColor === 'black' ? stats.blackLong : stats.whiteLong;
     }
     if (bottomPill) {
-      bottomPill.textContent = playerColor === 'white' ? stats.whiteLong : stats.blackLong;
+      bottomPill.textContent = bottomColor === 'white' ? stats.whiteLong : stats.blackLong;
     }
   }
+}
+
+const CAPTURE_SORT_ORDER = { q: 0, r: 1, b: 2, n: 3, p: 4 };
+const CAPTURE_POINT_VALUES = { q: 9, r: 5, b: 3, n: 3, p: 1, k: 0 };
+const INITIAL_PIECE_COUNTS = { q: 1, r: 2, b: 2, n: 2, p: 8 };
+
+function computeCapturedPiecesForPosition(historySlice, boardForFallback) {
+  const capturedByWhite = [];
+  const capturedByBlack = [];
+  const hasExplicitCaptureFields = Array.isArray(historySlice) && historySlice.some((entry) => entry && 'capturedPiece' in entry);
+
+  if (hasExplicitCaptureFields) {
+    for (const entry of historySlice) {
+      if (!entry || !entry.capturedPiece) continue;
+      const kind = entry.capturedPiece.toLowerCase();
+      if (!CAPTURE_POINT_VALUES[kind]) continue;
+      if (entry.color === 'white') {
+        capturedByWhite.push({
+          kind,
+          pieceColor: 'black',
+          glyph: PIECES[kind] || '♟',
+        });
+      } else {
+        capturedByBlack.push({
+          kind,
+          pieceColor: 'white',
+          glyph: PIECES[kind.toUpperCase()] || '♟',
+        });
+      }
+    }
+  } else if (boardForFallback) {
+    const whiteRemaining = { q: 0, r: 0, b: 0, n: 0, p: 0 };
+    const blackRemaining = { q: 0, r: 0, b: 0, n: 0, p: 0 };
+    for (let r = 0; r < 8; r += 1) {
+      for (let c = 0; c < 8; c += 1) {
+        const p = boardForFallback[r]?.[c];
+        if (!p) continue;
+        const kind = p.toLowerCase();
+        if (!(kind in INITIAL_PIECE_COUNTS)) continue;
+        if (colorOf(p) === 'white') whiteRemaining[kind] += 1;
+        else blackRemaining[kind] += 1;
+      }
+    }
+    for (const kind of ['q', 'r', 'b', 'n', 'p']) {
+      const missingBlack = Math.max(0, INITIAL_PIECE_COUNTS[kind] - blackRemaining[kind]);
+      for (let i = 0; i < missingBlack; i += 1) {
+        capturedByWhite.push({ kind, pieceColor: 'black', glyph: PIECES[kind] || '♟' });
+      }
+      const missingWhite = Math.max(0, INITIAL_PIECE_COUNTS[kind] - whiteRemaining[kind]);
+      for (let i = 0; i < missingWhite; i += 1) {
+        capturedByBlack.push({ kind, pieceColor: 'white', glyph: PIECES[kind.toUpperCase()] || '♟' });
+      }
+    }
+  }
+
+  capturedByWhite.sort((a, b) => (CAPTURE_SORT_ORDER[a.kind] ?? 9) - (CAPTURE_SORT_ORDER[b.kind] ?? 9));
+  capturedByBlack.sort((a, b) => (CAPTURE_SORT_ORDER[a.kind] ?? 9) - (CAPTURE_SORT_ORDER[b.kind] ?? 9));
+
+  let whiteMaterialPoints = 0;
+  let blackMaterialPoints = 0;
+  if (boardForFallback) {
+    for (let r = 0; r < 8; r += 1) {
+      for (let c = 0; c < 8; c += 1) {
+        const p = boardForFallback[r]?.[c];
+        if (!p) continue;
+        const pts = CAPTURE_POINT_VALUES[p.toLowerCase()] || 0;
+        if (colorOf(p) === 'white') whiteMaterialPoints += pts;
+        else blackMaterialPoints += pts;
+      }
+    }
+  } else {
+    whiteMaterialPoints = capturedByWhite.reduce((sum, item) => sum + (CAPTURE_POINT_VALUES[item.kind] || 0), 0);
+    blackMaterialPoints = capturedByBlack.reduce((sum, item) => sum + (CAPTURE_POINT_VALUES[item.kind] || 0), 0);
+  }
+
+  return {
+    white: capturedByWhite,
+    black: capturedByBlack,
+    whiteAdvantage: Math.max(0, whiteMaterialPoints - blackMaterialPoints),
+    blackAdvantage: Math.max(0, blackMaterialPoints - whiteMaterialPoints),
+  };
+}
+
+function renderSingleCapturedTray(labelEl, listEl, advEl, sideColor, capturedItems, advantagePoints) {
+  if (labelEl) {
+    labelEl.textContent = `${capitalize(sideColor)} captured (${capturedItems.length})`;
+  }
+  if (listEl) {
+    if (!capturedItems.length) {
+      listEl.innerHTML = '<span class="captured-empty">No pieces captured yet</span>';
+    } else {
+      listEl.innerHTML = capturedItems
+        .map((item) => `<span class="captured-piece-badge ${item.pieceColor}" title="Captured ${pieceName(item.kind)}">${item.glyph}</span>`)
+        .join('');
+    }
+  }
+  if (advEl) {
+    advEl.classList.toggle('is-hidden', advantagePoints <= 0);
+    if (advantagePoints > 0) {
+      advEl.textContent = `+${advantagePoints}`;
+    }
+  }
+}
+
+function renderCapturedTrays(prefix, topColor, bottomColor, historySlice, boardForFallback) {
+  const data = computeCapturedPiecesForPosition(historySlice, boardForFallback);
+  const topCaptured = topColor === 'white' ? data.white : data.black;
+  const bottomCaptured = bottomColor === 'white' ? data.white : data.black;
+  const topAdv = topColor === 'white' ? data.whiteAdvantage : data.blackAdvantage;
+  const bottomAdv = bottomColor === 'white' ? data.whiteAdvantage : data.blackAdvantage;
+
+  if (prefix === 'play') {
+    renderSingleCapturedTray(
+      document.querySelector('#topCapturedLabel'),
+      document.querySelector('#topCapturedList'),
+      document.querySelector('#topCapturedAdvantage'),
+      topColor,
+      topCaptured,
+      topAdv
+    );
+    renderSingleCapturedTray(
+      document.querySelector('#bottomCapturedLabel'),
+      document.querySelector('#bottomCapturedList'),
+      document.querySelector('#bottomCapturedAdvantage'),
+      bottomColor,
+      bottomCaptured,
+      bottomAdv
+    );
+  } else if (prefix === 'replay') {
+    renderSingleCapturedTray(
+      document.querySelector('#replayTopCapturedLabel'),
+      document.querySelector('#replayTopCapturedList'),
+      document.querySelector('#replayTopCapturedAdvantage'),
+      topColor,
+      topCaptured,
+      topAdv
+    );
+    renderSingleCapturedTray(
+      document.querySelector('#replayBottomCapturedLabel'),
+      document.querySelector('#replayBottomCapturedList'),
+      document.querySelector('#replayBottomCapturedAdvantage'),
+      bottomColor,
+      bottomCaptured,
+      bottomAdv
+    );
+  }
+}
+
+function isLowTimeForControl(seconds, timeControlId) {
+  const remaining = Math.max(0, Number(seconds) || 0);
+  if (timeControlId === 'bullet') return remaining < 10;
+  if (timeControlId === 'blitz') return remaining < 30;
+  if (timeControlId === 'rapid') return remaining < 60;
+  if (timeControlId === 'classical') return remaining < 120;
+  return remaining < 10;
 }
 
 function renderGamePanel() {
   const online = state.mode === 'online';
   const computer = state.mode === 'computer';
   const playerColor = humanColor();
-  const opponentColor = otherColor(playerColor);
+  const bottomColor = state.mode === 'local' ? (state.flipped ? 'black' : 'white') : playerColor;
+  const topColor = otherColor(bottomColor);
   const topName = online ? 'Online opponent' : computer ? 'Knightfall AI' : 'Local opponent';
   document.querySelector('#topPlayerName').textContent = topName;
   if (online && !state.onlineMatched) document.querySelector('#topPlayerName').textContent = 'Knightfall arena';
   document.querySelector('#topPlayerMeta').textContent = online
-    ? `${capitalize(opponentColor)} · connected`
-    : computer ? `${getDifficulty(state.aiDifficulty).name} · ~${getDifficulty(state.aiDifficulty).elo} Elo` : 'Pass the board to a friend';
-  document.querySelector('#bottomPlayerMeta').textContent = `${capitalize(playerColor)} · ${state.turn === playerColor ? 'your move' : 'waiting'}`;
+    ? `${capitalize(topColor)} · connected`
+    : computer ? `${capitalize(topColor)} · ${getDifficulty(state.aiDifficulty).name} (~${getDifficulty(state.aiDifficulty).elo} Elo)` : `${capitalize(topColor)} · Pass the board`;
+  document.querySelector('#bottomPlayerMeta').textContent = `${capitalize(bottomColor)} · ${state.turn === bottomColor ? 'your move' : 'waiting'}`;
   if (online && !state.onlineMatched) document.querySelector('#topPlayerMeta').textContent = state.connectionStatus === 'connecting' ? 'Secure connection starting' : 'Finding an opponent';
-  document.querySelector('#topClock').textContent = formatClock(state.clocks[opponentColor]);
-  document.querySelector('#bottomClock').textContent = formatClock(state.clocks[playerColor]);
-  document.querySelector('#topClock').classList.toggle('active-clock', state.turn === opponentColor && !state.gameOver);
-  document.querySelector('#bottomClock').classList.toggle('active-clock', state.turn === playerColor && !state.gameOver);
+  const topClockEl = document.querySelector('#topClock');
+  const bottomClockEl = document.querySelector('#bottomClock');
+  topClockEl.textContent = formatClock(state.clocks[topColor]);
+  bottomClockEl.textContent = formatClock(state.clocks[bottomColor]);
+  topClockEl.classList.toggle('active-clock', state.turn === topColor && !state.gameOver);
+  bottomClockEl.classList.toggle('active-clock', state.turn === bottomColor && !state.gameOver);
+  topClockEl.classList.toggle('low-time-clock', isLowTimeForControl(state.clocks[topColor], state.timeControl));
+  bottomClockEl.classList.toggle('low-time-clock', isLowTimeForControl(state.clocks[bottomColor], state.timeControl));
 
   let status = state.gameOver ? state.result : `${capitalize(state.turn)} to move`;
   if (!state.gameOver && online && state.onlineMatched && state.turn !== playerColor) status = 'Opponent is thinking';
@@ -1419,6 +1636,9 @@ function renderGamePanel() {
 
   // Update live Play Arena Dual-Side Evaluation Bar (Black stat on Black's side, White stat on White's side)
   updateDualEvalBarUI('play', lastMove?.evalText || '0.00', state.flipped, state.board);
+
+  // Update live Play Arena Captured Pieces Trays on both sides
+  renderCapturedTrays('play', topColor, bottomColor, state.history, state.board);
 
   moveListElement.innerHTML = state.history.map((entry) => `<li title="${escapeHtml(entry.note)}"><span>${escapeHtml(entry.notation)}</span><small>${escapeHtml(entry.uci || '')}</small></li>`).join('');
   const material = materialBalance(state.board);
@@ -1460,6 +1680,9 @@ function renderReview() {
       : entry.bestMoveUci && entry.bestMoveUci === entry.uci
         ? `<span class="best-move-note">Matched Stockfish #1 engine choice (${escapeHtml(entry.uci)})</span>`
         : '';
+    const tacticalChips = (entry.tacticalEvents?.items || []).map((ev) => (
+      `<span class="tactical-log-tag tactical-tag-${escapeHtml(ev.type.toLowerCase())}">${escapeHtml(ev.shortTag || ev.label)}</span>`
+    )).join('');
     return `<article class="review-item quality-row-${entry.quality}${isSelected ? ' active-ply' : ''}" data-review-ply="${plyNumber}">
       <span class="review-number">${plyNumber}</span>
       <div>
@@ -1468,6 +1691,7 @@ function renderReview() {
           <span class="syntax-chip">SAN: ${escapeHtml(entry.notation)}</span>
           <span class="syntax-chip">UCI: ${escapeHtml(entry.uci || '—')}</span>
           <span class="eval-chip">Eval: ${escapeHtml(entry.evalText || '…')}</span>
+          ${tacticalChips}
         </div>
         <p>${escapeHtml(entry.note)}</p>
         ${bestLine}
@@ -1590,8 +1814,14 @@ function renderReplay() {
       : `Starting position · ${history.length} total plies recorded`;
   }
 
-  // Update Analysis Studio Dual-Side Evaluation Bar
+  // Update Analysis Studio Dual-Side Evaluation Bar & Captured Pieces Trays
   updateDualEvalBarUI('analysis', entry?.evalText || '0.00', state?.flipped, position.board);
+  const replayBottomColor = state?.flipped ? 'black' : 'white';
+  const replayTopColor = otherColor(replayBottomColor);
+  renderCapturedTrays('replay', replayTopColor, replayBottomColor, history.slice(0, safeIndex), position.board);
+
+  // Trigger on-square tactical FX animation on Analysis Studio replay board for current ply
+  renderTacticalFxLayer(replayTacticalFxLayer, entry?.tacticalEvents || null, Boolean(state?.flipped), `replay-${safeIndex}`);
 }
 
 function toggleReplayPlayback() {
@@ -1837,6 +2067,8 @@ function makeMove(move, remote = false) {
   const notation = notationForOnBoard(move, before, castlingBefore);
   const uci = moveToUci(move);
   const next = nextPosition(before, castlingBefore, move);
+  const prevEntry = state.history.at(-1) || null;
+  const tacticalEvents = analyzeTacticalEvents(move, before, next.board, prevEntry, mover, notation, next.captured);
   const review = reviewMove();
   state.board = next.board;
   state.castling = next.castling;
@@ -1854,6 +2086,10 @@ function makeMove(move, remote = false) {
     boardBefore: before,
     castlingBefore,
     enPassantBefore,
+    capturedPiece: next.captured || null,
+    fromSquare: { ...move.from },
+    toSquare: { ...move.to },
+    tacticalEvents,
     evalText: '…',
     bestMoveSan: null,
     bestMoveUci: null,
@@ -1869,11 +2105,8 @@ function makeMove(move, remote = false) {
   });
   state.replayIndex = state.history.length;
   state.pendingPromotion = null;
-  if (next.captured && next.captured.toLowerCase() !== 'p') {
-    triggerCaptureEffect(next.captured, move.enPassant ? move.capturedAt : move.to, colorOf(move.piece));
-  }
   if (move.promotion) triggerPromotionEffect(move, colorOf(move.piece));
-  if (isKingInCheck(state.board, state.turn)) triggerCheckAlert(colorOf(move.piece));
+  triggerTacticalFx(tacticalEvents);
   const gameEnded = checkGameEnd();
   if (gameEnded) {
     unlockLegendLadderIfEarned();
@@ -1898,16 +2131,6 @@ function openPromotionPicker(move) {
   render();
 }
 
-function triggerCaptureEffect(piece, square, by) {
-  clearTimeout(captureTimer);
-  state.captureEvent = { piece, square, by };
-  captureTimer = setTimeout(() => {
-    state.captureEvent = null;
-    renderBoard();
-    renderBoardEffects();
-  }, 1450);
-}
-
 function triggerPromotionEffect(move, color) {
   clearTimeout(promotionTimer);
   const kind = (move.promotionPiece || 'q').toLowerCase();
@@ -1918,13 +2141,398 @@ function triggerPromotionEffect(move, color) {
   }, 1550);
 }
 
-function triggerCheckAlert(by) {
-  clearTimeout(checkTimer);
-  state.checkEvent = { by };
-  checkTimer = setTimeout(() => {
-    state.checkEvent = null;
+/* ============================================================================
+   TACTICAL EVENT DETECTION ENGINE & ON-SQUARE SVG / SHOCKWAVE FX RENDERER
+   (Capture, Exchange/Trade, Check, Fork, Castling, and En Passant)
+   ============================================================================ */
+function triggerTacticalFx(tacticalEvents) {
+  clearTimeout(tacticalFxTimer);
+  if (!tacticalEvents || !tacticalEvents.items || !tacticalEvents.items.length) {
+    state.activeTacticalFx = null;
+    return;
+  }
+  state.activeTacticalFx = {
+    ...tacticalEvents,
+    triggerId: `live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  };
+  tacticalFxTimer = setTimeout(() => {
+    state.activeTacticalFx = null;
     renderBoardEffects();
-  }, 1550);
+  }, 1900);
+}
+
+function squaresAttackedByPiece(board, fromSquare) {
+  const piece = board[fromSquare.r]?.[fromSquare.c];
+  if (!piece) return [];
+  const color = colorOf(piece);
+  const kind = piece.toLowerCase();
+  const attacked = [];
+
+  if (kind === 'p') {
+    const dir = color === 'white' ? -1 : 1;
+    const row = fromSquare.r + dir;
+    for (const dc of [-1, 1]) {
+      const col = fromSquare.c + dc;
+      if (inside(row, col)) attacked.push({ r: row, c: col });
+    }
+    return attacked;
+  }
+
+  if (kind === 'n') {
+    for (const [dr, dc] of [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]]) {
+      const r = fromSquare.r + dr;
+      const c = fromSquare.c + dc;
+      if (inside(r, c)) attacked.push({ r, c });
+    }
+    return attacked;
+  }
+
+  if (kind === 'k') {
+    for (const [dr, dc] of [[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]) {
+      const r = fromSquare.r + dr;
+      const c = fromSquare.c + dc;
+      if (inside(r, c)) attacked.push({ r, c });
+    }
+    return attacked;
+  }
+
+  const dirs = [];
+  if (kind === 'b' || kind === 'q') dirs.push([-1, -1], [-1, 1], [1, -1], [1, 1]);
+  if (kind === 'r' || kind === 'q') dirs.push([-1, 0], [1, 0], [0, -1], [0, 1]);
+
+  for (const [dr, dc] of dirs) {
+    let r = fromSquare.r + dr;
+    let c = fromSquare.c + dc;
+    while (inside(r, c)) {
+      attacked.push({ r, c });
+      if (board[r][c]) break;
+      r += dr;
+      c += dc;
+    }
+  }
+  return attacked;
+}
+
+function findCheckingSquares(board, kingSquare, attackerColor) {
+  if (!kingSquare) return [];
+  const checkers = [];
+  for (let r = 0; r < 8; r += 1) {
+    for (let c = 0; c < 8; c += 1) {
+      const p = board[r][c];
+      if (!p || colorOf(p) !== attackerColor) continue;
+      const attacks = squaresAttackedByPiece(board, { r, c });
+      if (attacks.some((sq) => sq.r === kingSquare.r && sq.c === kingSquare.c)) {
+        checkers.push({ r, c, piece: p });
+      }
+    }
+  }
+  return checkers;
+}
+
+function detectForkTargets(boardAfter, attackerSquare, moverColor) {
+  const attackerPiece = boardAfter[attackerSquare.r]?.[attackerSquare.c];
+  if (!attackerPiece) return [];
+  const enemyColor = otherColor(moverColor);
+  const attackerValue = attackerPiece.toLowerCase() === 'k' ? 99 : (VALUES[attackerPiece.toLowerCase()] || 1);
+  const attackedSquares = squaresAttackedByPiece(boardAfter, attackerSquare);
+
+  const rawTargets = [];
+  for (const sq of attackedSquares) {
+    const targetPiece = boardAfter[sq.r]?.[sq.c];
+    if (!targetPiece || colorOf(targetPiece) !== enemyColor) continue;
+    const kind = targetPiece.toLowerCase();
+    const targetValue = kind === 'k' ? 100 : (VALUES[kind] || 1);
+    const isKing = kind === 'k';
+    const isMajorOrMinor = targetValue >= 3;
+    const isHigherValue = targetValue > attackerValue;
+    const isUndefended = !isSquareAttacked(boardAfter, sq, enemyColor);
+
+    if (isKing || isHigherValue || (isMajorOrMinor && isUndefended) || (attackerValue <= 3.2 && isMajorOrMinor)) {
+      rawTargets.push({
+        r: sq.r,
+        c: sq.c,
+        piece: targetPiece,
+        glyph: PIECES[targetPiece],
+        value: targetValue,
+        isKing,
+      });
+    }
+  }
+
+  // A fork requires simultaneously threatening at least 2 qualifying targets where at least 2 are minor/major/king pieces
+  const highValueCount = rawTargets.filter((t) => t.isKing || t.value >= 3).length;
+  if (rawTargets.length < 2 || highValueCount < 2) return [];
+
+  return rawTargets.sort((a, b) => b.value - a.value).slice(0, 4);
+}
+
+function analyzeTacticalEvents(move, boardBefore, boardAfter, prevEntry, moverColor, notation, capturedPiece) {
+  const items = [];
+  const enemyColor = otherColor(moverColor);
+
+  // 1. Castling (O-O or O-O-O)
+  if (move.castle === 'king' || move.castle === 'queen') {
+    const homeRow = moverColor === 'white' ? 7 : 0;
+    const isKingside = move.castle === 'king';
+    items.push({
+      type: 'CASTLE',
+      shortTag: isKingside ? '🛡 Castle O-O' : '🛡 Castle O-O-O',
+      label: isKingside ? '🛡 Castled O-O' : '🛡 Castled O-O-O',
+      kingFrom: { r: homeRow, c: 4 },
+      kingTo: { r: homeRow, c: isKingside ? 6 : 2 },
+      rookFrom: { r: homeRow, c: isKingside ? 7 : 0 },
+      rookTo: { r: homeRow, c: isKingside ? 5 : 3 },
+      badgeSquare: { r: homeRow, c: isKingside ? 5.5 : 2.5 },
+    });
+  }
+
+  // 2. En Passant
+  if (move.enPassant) {
+    const capturedAt = move.capturedAt || { r: move.from.r, c: move.to.c };
+    const epPiece = capturedPiece || (moverColor === 'white' ? 'p' : 'P');
+    items.push({
+      type: 'EN_PASSANT',
+      shortTag: '👻 En Passant',
+      label: `👻 En Passant! · ${notation}`,
+      from: { ...move.from },
+      to: { ...move.to },
+      capturedAt: { ...capturedAt },
+      capturedGlyph: PIECES[epPiece],
+      badgeSquare: { ...move.to },
+    });
+  } else if (capturedPiece) {
+    // 3. Exchange (Piece Trade) vs 4. Standard Capture
+    const prevWasEnemyCapture = Boolean(prevEntry && prevEntry.capturedPiece && prevEntry.color !== moverColor);
+    const sameSquareRecapture = Boolean(
+      prevWasEnemyCapture &&
+      prevEntry.toSquare &&
+      prevEntry.toSquare.r === move.to.r &&
+      prevEntry.toSquare.c === move.to.c,
+    );
+    const prevVal = prevWasEnemyCapture ? (VALUES[prevEntry.capturedPiece.toLowerCase()] || 1) : 0;
+    const currVal = VALUES[capturedPiece.toLowerCase()] || 1;
+    const equalTrade = Boolean(prevWasEnemyCapture && Math.abs(prevVal - currVal) <= 0.5);
+
+    if (sameSquareRecapture || equalTrade) {
+      const prevGlyph = PIECES[prevEntry.capturedPiece];
+      const currGlyph = PIECES[capturedPiece];
+      items.push({
+        type: 'EXCHANGE',
+        shortTag: `⇄ Exchange ${prevGlyph}/${currGlyph}`,
+        label: `⇄ Exchange · ${prevGlyph} for ${currGlyph}`,
+        square: { ...move.to },
+        capturedGlyph: currGlyph,
+        prevCapturedGlyph: prevGlyph,
+        badgeSquare: { ...move.to },
+      });
+    } else {
+      const currGlyph = PIECES[capturedPiece];
+      const points = Math.max(1, Math.round(currVal));
+      items.push({
+        type: 'CAPTURE',
+        shortTag: `⚔ Capture ${currGlyph}`,
+        label: `⚔ Captured ${currGlyph} (+${points})`,
+        square: { ...move.to },
+        capturedGlyph: currGlyph,
+        points,
+        badgeSquare: { ...move.to },
+      });
+    }
+  }
+
+  // 5. Fork (Simultaneous attack on >= 2 high-value / King enemy targets)
+  const forkTargets = detectForkTargets(boardAfter, move.to, moverColor);
+  if (forkTargets.length >= 2) {
+    const targetGlyphs = forkTargets.slice(0, 3).map((t) => t.glyph).join(' + ');
+    items.push({
+      type: 'FORK',
+      shortTag: `🔱 Fork (${targetGlyphs})`,
+      label: `🔱 FORK! · ${targetGlyphs}`,
+      from: { ...move.to },
+      targets: forkTargets,
+      badgeSquare: { ...move.to },
+    });
+  }
+
+  // 6. Check (Attacker-to-King crimson laser ray & King danger pulse)
+  if (isKingInCheck(boardAfter, enemyColor)) {
+    const kingSquare = findKing(boardAfter, enemyColor);
+    const checkers = findCheckingSquares(boardAfter, kingSquare, moverColor);
+    const attackers = checkers.length ? checkers : [{ r: move.to.r, c: move.to.c }];
+    items.push({
+      type: 'CHECK',
+      shortTag: '⚡ Check!',
+      label: '⚡ CHECK!',
+      kingSquare,
+      attackers,
+      badgeSquare: kingSquare || { ...move.to },
+    });
+  }
+
+  return { items };
+}
+
+function squareToBoardCoords(square, flipped) {
+  const displayRow = flipped ? 7 - square.r : square.r;
+  const displayCol = flipped ? 7 - square.c : square.c;
+  const xPct = (displayCol + 0.5) * 12.5;
+  const yPct = (displayRow + 0.5) * 12.5;
+  const svgX = (displayCol + 0.5) * 100;
+  const svgY = (displayRow + 0.5) * 100;
+  return { displayRow, displayCol, xPct, yPct, svgX, svgY };
+}
+
+function renderTacticalFxLayer(layerElement, tacticalEvents, flipped = false, replayKey = '') {
+  if (!layerElement) return;
+  const items = tacticalEvents?.items || [];
+  if (!items.length) {
+    layerElement.innerHTML = '';
+    layerElement.dataset.fxKey = '';
+    return;
+  }
+
+  const key = `${tacticalEvents.triggerId || replayKey || 'fx'}-${flipped ? 'flip' : 'norm'}-${items.map((i) => i.type).join('_')}`;
+  if (layerElement.dataset.fxKey === key) return;
+  layerElement.dataset.fxKey = key;
+
+  const svgElements = [];
+  const domElements = [];
+  const usedBadgeCoords = [];
+
+  const placeBadge = (square, variantClass, text) => {
+    if (!square) return;
+    const coords = squareToBoardCoords(square, flipped);
+    // Offset vertically if another badge is already anchored on the same square
+    const collisionCount = usedBadgeCoords.filter(
+      (b) => Math.abs(b.xPct - coords.xPct) < 10 && Math.abs(b.yPct - coords.yPct) < 10,
+    ).length;
+    usedBadgeCoords.push(coords);
+
+    const isTopEdge = coords.displayRow < 1.1;
+    const baseVerticalOffset = isTopEdge ? 7.2 : -7.4;
+    const stackShift = collisionCount * (isTopEdge ? 6.8 : -6.8);
+    const clampedX = Math.max(17, Math.min(83, coords.xPct));
+    const clampedY = Math.max(7, Math.min(93, coords.yPct + baseVerticalOffset + stackShift));
+
+    domElements.push(
+      `<div class="tactical-fx-badge ${variantClass}" style="left:${clampedX.toFixed(2)}%;top:${clampedY.toFixed(2)}%;">
+        <span>${escapeHtml(text)}</span>
+      </div>`,
+    );
+  };
+
+  for (const ev of items) {
+    if (ev.type === 'CAPTURE') {
+      const sq = squareToBoardCoords(ev.square, flipped);
+      domElements.push(
+        `<div class="tactical-shockwave shockwave-capture" style="left:${sq.xPct}%;top:${sq.yPct}%;"></div>`,
+        `<div class="tactical-ghost-piece" style="left:${sq.xPct}%;top:${sq.yPct}%;">${escapeHtml(ev.capturedGlyph)}</div>`,
+      );
+      placeBadge(ev.badgeSquare, 'badge-capture', ev.label);
+    }
+
+    if (ev.type === 'EXCHANGE') {
+      const sq = squareToBoardCoords(ev.square, flipped);
+      domElements.push(
+        `<div class="tactical-shockwave shockwave-exchange-outer" style="left:${sq.xPct}%;top:${sq.yPct}%;"></div>`,
+        `<div class="tactical-shockwave shockwave-exchange-inner" style="left:${sq.xPct}%;top:${sq.yPct}%;"></div>`,
+        `<div class="tactical-ghost-piece exchange-ghost" style="left:${sq.xPct}%;top:${sq.yPct}%;">${escapeHtml(ev.capturedGlyph)}</div>`,
+      );
+      placeBadge(ev.badgeSquare, 'badge-exchange', ev.label);
+    }
+
+    if (ev.type === 'EN_PASSANT') {
+      const fromC = squareToBoardCoords(ev.from, flipped);
+      const toC = squareToBoardCoords(ev.to, flipped);
+      const capC = squareToBoardCoords(ev.capturedAt, flipped);
+
+      // Diagonal capture slash + dashed phantom link to the bypassed square
+      svgElements.push(
+        `<line class="fx-ray fx-ray-enpassant" x1="${fromC.svgX}" y1="${fromC.svgY}" x2="${toC.svgX}" y2="${toC.svgY}" />`,
+        `<line class="fx-ray fx-ray-ep-link" x1="${toC.svgX}" y1="${toC.svgY}" x2="${capC.svgX}" y2="${capC.svgY}" />`,
+      );
+      domElements.push(
+        `<div class="tactical-shockwave shockwave-ep-phantom" style="left:${capC.xPct}%;top:${capC.yPct}%;"></div>`,
+        `<div class="tactical-shockwave shockwave-capture" style="left:${toC.xPct}%;top:${toC.yPct}%;"></div>`,
+        `<div class="tactical-ghost-piece ep-ghost" style="left:${capC.xPct}%;top:${capC.yPct}%;">${escapeHtml(ev.capturedGlyph)}</div>`,
+      );
+      placeBadge(ev.badgeSquare, 'badge-enpassant', ev.label);
+    }
+
+    if (ev.type === 'CASTLE') {
+      const kFrom = squareToBoardCoords(ev.kingFrom, flipped);
+      const kTo = squareToBoardCoords(ev.kingTo, flipped);
+      const rFrom = squareToBoardCoords(ev.rookFrom, flipped);
+      const rTo = squareToBoardCoords(ev.rookTo, flipped);
+
+      const kMidX = (kFrom.svgX + kTo.svgX) / 2;
+      const kCtrlY = kFrom.svgY - 58;
+      const rMidX = (rFrom.svgX + rTo.svgX) / 2;
+      const rCtrlY = rFrom.svgY + 58;
+
+      svgElements.push(
+        `<path class="fx-arc fx-arc-castle-king" d="M ${kFrom.svgX} ${kFrom.svgY} Q ${kMidX} ${kCtrlY} ${kTo.svgX} ${kTo.svgY}" />`,
+        `<path class="fx-arc fx-arc-castle-rook" d="M ${rFrom.svgX} ${rFrom.svgY} Q ${rMidX} ${rCtrlY} ${rTo.svgX} ${rTo.svgY}" />`,
+      );
+      domElements.push(
+        `<div class="tactical-shockwave shockwave-castle" style="left:${kTo.xPct}%;top:${kTo.yPct}%;"></div>`,
+        `<div class="tactical-shockwave shockwave-castle" style="left:${rTo.xPct}%;top:${rTo.yPct}%;"></div>`,
+      );
+      placeBadge(ev.badgeSquare, 'badge-castle', ev.label);
+    }
+
+    if (ev.type === 'FORK') {
+      const origin = squareToBoardCoords(ev.from, flipped);
+      const forkMarkerId = `${layerElement.id || 'fx'}-forkArrowHead`;
+      domElements.push(
+        `<div class="tactical-shockwave shockwave-fork-origin" style="left:${origin.xPct}%;top:${origin.yPct}%;"></div>`,
+      );
+      ev.targets.forEach((target) => {
+        const dest = squareToBoardCoords(target, flipped);
+        svgElements.push(
+          `<line class="fx-ray fx-ray-fork" x1="${origin.svgX}" y1="${origin.svgY}" x2="${dest.svgX}" y2="${dest.svgY}" marker-end="url(#${forkMarkerId})" />`,
+        );
+        domElements.push(
+          `<div class="tactical-reticle reticle-fork" style="left:${dest.xPct}%;top:${dest.yPct}%;"></div>`,
+        );
+      });
+      placeBadge(ev.badgeSquare, 'badge-fork', ev.label);
+    }
+
+    if (ev.type === 'CHECK') {
+      if (ev.kingSquare) {
+        const kingC = squareToBoardCoords(ev.kingSquare, flipped);
+        const checkMarkerId = `${layerElement.id || 'fx'}-checkArrowHead`;
+        domElements.push(
+          `<div class="tactical-shockwave shockwave-check-king" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+          `<div class="tactical-reticle reticle-check" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+        );
+        ev.attackers.forEach((att) => {
+          const attC = squareToBoardCoords(att, flipped);
+          svgElements.push(
+            `<line class="fx-ray fx-ray-check" x1="${attC.svgX}" y1="${attC.svgY}" x2="${kingC.svgX}" y2="${kingC.svgY}" marker-end="url(#${checkMarkerId})" />`,
+          );
+        });
+        placeBadge(ev.kingSquare, 'badge-check', ev.label);
+      }
+    }
+  }
+
+  const pfx = layerElement.id || 'fx';
+  layerElement.innerHTML = `
+    <svg class="tactical-fx-svg" viewBox="0 0 800 800" preserveAspectRatio="none" aria-hidden="true">
+      <defs>
+        <marker id="${pfx}-forkArrowHead" markerWidth="8" markerHeight="8" refX="6.2" refY="4" orient="auto">
+          <path d="M 0 0.8 L 7 4 L 0 7.2 z" fill="#ffe66d" />
+        </marker>
+        <marker id="${pfx}-checkArrowHead" markerWidth="8" markerHeight="8" refX="6.2" refY="4" orient="auto">
+          <path d="M 0 0.8 L 7 4 L 0 7.2 z" fill="#ff4d4f" />
+        </marker>
+      </defs>
+      ${svgElements.join('')}
+    </svg>
+    ${domElements.join('')}
+  `;
 }
 
 function notationForOnBoard(move, board, castling) {

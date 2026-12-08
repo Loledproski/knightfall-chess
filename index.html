@@ -185,48 +185,61 @@
           </div>
 
           <div class="play-heading">
-            <div>
-              <p class="section-kicker">Dedicated Play Arena</p>
-              <h2>Your next game starts here.</h2>
-            </div>
-            <div class="mode-tools">
+            <div class="play-title-bar">
+              <div class="play-title-copy">
+                <p class="section-kicker">Dedicated Play Arena</p>
+                <h2>Your next game starts here.</h2>
+                <p class="play-subtitle">Select your match mode, clock format, board world, and Stockfish rival tier below.</p>
+              </div>
               <div class="mode-switch" role="group" aria-label="Game mode">
                 <button class="mode-button active" data-mode="local" type="button">Local game</button>
                 <button class="mode-button" data-mode="computer" type="button">Play the AI</button>
                 <button class="mode-button" data-mode="online" type="button">Online match</button>
               </div>
-              <div class="time-control-picker" role="group" aria-label="Game time control">
-                <span class="section-kicker">Game time</span>
-                <div id="timeControlChoices" class="time-control-choices">
-                  <button type="button" data-time-control="bullet"><strong>1 min</strong><small>Bullet</small></button>
-                  <button type="button" class="active" data-time-control="blitz"><strong>5 min</strong><small>Blitz</small></button>
-                  <button type="button" data-time-control="rapid"><strong>30 min</strong><small>Rapid</small></button>
-                  <button type="button" data-time-control="classical"><strong>60 min</strong><small>Classical</small></button>
+            </div>
+
+            <div class="mode-tools">
+              <div class="mode-tools-top-row">
+                <div class="time-control-picker" role="group" aria-label="Game time control">
+                  <span class="section-kicker">Game time</span>
+                  <div id="timeControlChoices" class="time-control-choices">
+                    <button type="button" data-time-control="bullet"><strong>1 min</strong><small>Bullet</small></button>
+                    <button type="button" class="active" data-time-control="blitz"><strong>5 min</strong><small>Blitz</small></button>
+                    <button type="button" data-time-control="rapid"><strong>30 min</strong><small>Rapid</small></button>
+                    <button type="button" data-time-control="classical"><strong>60 min</strong><small>Classical</small></button>
+                  </div>
+                </div>
+
+                <div class="board-style-control" role="group" aria-label="Board styles">
+                  <span class="section-kicker">Board world</span>
+                  <div id="boardStyleChoices" class="board-style-choices">
+                    <button type="button" data-board-theme="classic">&#127963; Classic</button>
+                    <button type="button" data-board-theme="medieval">&#127984; Medieval</button>
+                    <button type="button" data-board-theme="scifi">&#127756; Sci-Fi</button>
+                    <button type="button" data-board-theme="nature">&#127807; Nature</button>
+                    <button type="button" data-board-theme="luxury">&#10024; Luxury</button>
+                    <button type="button" data-board-theme="fun">&#127881; Fun</button>
+                  </div>
                 </div>
               </div>
+
               <div id="aiDifficulty" class="ai-difficulty-panel is-hidden" aria-label="AI difficulty ladder">
                 <div class="difficulty-panel-heading">
-                  <div><span class="section-kicker">Choose your rival</span><strong>Climb the Knightfall ladder</strong></div>
-                  <span id="difficultyUnlockHint" class="unlock-hint">Defeat Master to unlock the legends.</span>
-                </div>
-                <div class="ai-side-picker" role="group" aria-label="Your AI game colour">
-                  <span>Your side</span>
-                  <button type="button" class="ai-side-button active" data-ai-color="white">♙ White</button>
-                  <button type="button" class="ai-side-button" data-ai-color="black">♟ Black</button>
+                  <div class="difficulty-heading-left">
+                    <span class="section-kicker">Choose your rival</span>
+                    <strong>Climb the Knightfall ladder</strong>
+                  </div>
+                  <div class="difficulty-heading-controls">
+                    <div class="ai-side-picker" role="group" aria-label="Your AI game colour">
+                      <span>Your side</span>
+                      <button type="button" class="ai-side-button active" data-ai-color="white">♙ White</button>
+                      <button type="button" class="ai-side-button" data-ai-color="black">♟ Black</button>
+                    </div>
+                    <span id="difficultyUnlockHint" class="unlock-hint">Defeat Master to unlock the legends.</span>
+                  </div>
                 </div>
                 <div id="difficultyTrack" class="difficulty-track"></div>
                 <div class="challenge-trail" aria-hidden="true"><span>&#9816;</span><i></i><b>Stockfish 18 calibrated · Varied opening repertoire</b></div>
-              </div>
-              <div class="board-style-control" role="group" aria-label="Board styles">
-                <span class="section-kicker">Board world</span>
-                <div id="boardStyleChoices" class="board-style-choices">
-                  <button type="button" data-board-theme="classic">&#127963; Classic</button>
-                  <button type="button" data-board-theme="medieval">&#127984; Medieval</button>
-                  <button type="button" data-board-theme="scifi">&#127756; Sci-Fi</button>
-                  <button type="button" data-board-theme="nature">&#127807; Nature</button>
-                  <button type="button" data-board-theme="luxury">&#10024; Luxury</button>
-                  <button type="button" data-board-theme="fun">&#127881; Fun</button>
-                </div>
               </div>
             </div>
           </div>
@@ -234,21 +247,25 @@
           <div class="game-layout">
             <section class="board-card">
               <div class="player-row player-top">
-                <div class="avatar avatar-opponent">N</div>
+                <div class="avatar piece-side-black" id="topPlayerAvatar">N</div>
                 <div class="player-name"><strong id="topPlayerName">New opponent</strong><span id="topPlayerMeta">Waiting to begin</span></div>
-                <div class="player-eval-pill" id="topPlayerEvalPill" title="Top side evaluation">Black 0.00</div>
+                <div class="player-eval-pill piece-side-black" id="topPlayerEvalPill" title="Top side evaluation">Black 0.0</div>
                 <div class="clock" id="topClock">05:00</div>
+              </div>
+              <div class="captured-tray captured-tray-top" id="topCapturedTray" aria-label="Top side captured pieces">
+                <span class="captured-tray-label" id="topCapturedLabel">Black captured</span>
+                <div class="captured-pieces-list" id="topCapturedList">
+                  <span class="captured-empty">No captures yet</span>
+                </div>
+                <span class="captured-advantage is-hidden" id="topCapturedAdvantage">+0</span>
               </div>
 
               <div class="play-board-stage">
-                <div id="playEvalBarWrap" class="eval-bar-wrap" aria-label="Live Stockfish evaluation bar with Black and White side stats">
-                  <div id="playEvalFill" class="eval-bar-fill"></div>
-                  <span id="playEvalTopStat" class="eval-bar-stat eval-stat-top" title="Black side evaluation">B 0.0</span>
-                  <span id="playEvalBottomStat" class="eval-bar-stat eval-stat-bottom" title="White side evaluation">W 0.0</span>
-                </div>
-
                 <div class="board-shell">
-                  <div id="board" class="board" role="grid" aria-label="Chessboard"></div>
+                  <div class="board-grid-stage">
+                    <div id="board" class="board" role="grid" aria-label="Chessboard"></div>
+                    <div id="playTacticalFxLayer" class="tactical-fx-layer" aria-hidden="true"></div>
+                  </div>
                   <div id="captureCallout" class="capture-callout is-hidden" role="status" aria-live="polite"></div>
                   <div id="checkAlert" class="check-alert is-hidden" role="alert" aria-live="assertive"></div>
                   <div id="promotionPicker" class="promotion-picker is-hidden" role="dialog" aria-label="Choose a piece for promotion">
@@ -271,10 +288,17 @@
                 </div>
               </div>
 
+              <div class="captured-tray captured-tray-bottom" id="bottomCapturedTray" aria-label="Bottom side captured pieces">
+                <span class="captured-tray-label" id="bottomCapturedLabel">White captured</span>
+                <div class="captured-pieces-list" id="bottomCapturedList">
+                  <span class="captured-empty">No captures yet</span>
+                </div>
+                <span class="captured-advantage is-hidden" id="bottomCapturedAdvantage">+0</span>
+              </div>
               <div class="player-row player-bottom">
-                <div class="avatar avatar-you">Y</div>
+                <div class="avatar piece-side-white" id="bottomPlayerAvatar">Y</div>
                 <div class="player-name"><strong id="bottomPlayerName">You</strong><span id="bottomPlayerMeta">White · Your move</span></div>
-                <div class="player-eval-pill player-eval-bottom" id="bottomPlayerEvalPill" title="Bottom side evaluation">White 0.00</div>
+                <div class="player-eval-pill piece-side-white" id="bottomPlayerEvalPill" title="Bottom side evaluation">White 0.0</div>
                 <div class="clock active-clock" id="bottomClock">05:00</div>
               </div>
             </section>
@@ -340,7 +364,7 @@
       </div>
 
       <!-- =====================================================================
-           VIEW 3: DEDICATED ANALYSIS STUDIO (LARGE SYNTAX CARDS + DUAL EVAL BAR)
+           VIEW 3: DEDICATED ANALYSIS STUDIO (LARGE SYNTAX CARDS + PIECE-MATCHED EVAL)
            ===================================================================== -->
       <div id="analysisView" class="app-view is-hidden" data-view-panel="analysis">
         <section class="analysis-studio-section" id="review" aria-label="Dedicated Analysis Studio">
@@ -365,17 +389,29 @@
           </div>
 
           <div class="analysis-workspace">
-            <!-- Left Column: Interactive 2D Replay Board + Dual-Side Eval Bar + Large Syntax Cards -->
+            <!-- Left Column: Interactive 2D Replay Board + Large Syntax Cards -->
             <div class="analysis-board-panel">
+              <div class="captured-tray captured-tray-top" id="replayTopCapturedTray" aria-label="Top side captured pieces in analysis">
+                <span class="captured-tray-label" id="replayTopCapturedLabel">Black captured</span>
+                <div class="captured-pieces-list" id="replayTopCapturedList">
+                  <span class="captured-empty">No captures yet</span>
+                </div>
+                <span class="captured-advantage is-hidden" id="replayTopCapturedAdvantage">+0</span>
+              </div>
               <div class="analysis-board-stage">
-                <div id="analysisEvalBarWrap" class="eval-bar-wrap" aria-label="Stockfish evaluation bar with Black and White side stats">
-                  <div id="analysisEvalFill" class="eval-bar-fill"></div>
-                  <span id="analysisEvalTopStat" class="eval-bar-stat eval-stat-top" title="Black side evaluation">B 0.0</span>
-                  <span id="analysisEvalBottomStat" class="eval-bar-stat eval-stat-bottom" title="White side evaluation">W 0.0</span>
-                </div>
                 <div class="replay-board-wrap">
-                  <div id="replayBoard" class="replay-board" aria-label="Analysis chessboard"></div>
+                  <div class="board-grid-stage">
+                    <div id="replayBoard" class="replay-board" aria-label="Analysis chessboard"></div>
+                    <div id="replayTacticalFxLayer" class="tactical-fx-layer" aria-hidden="true"></div>
+                  </div>
                 </div>
+              </div>
+              <div class="captured-tray captured-tray-bottom" id="replayBottomCapturedTray" aria-label="Bottom side captured pieces in analysis">
+                <span class="captured-tray-label" id="replayBottomCapturedLabel">White captured</span>
+                <div class="captured-pieces-list" id="replayBottomCapturedList">
+                  <span class="captured-empty">No captures yet</span>
+                </div>
+                <span class="captured-advantage is-hidden" id="replayBottomCapturedAdvantage">+0</span>
               </div>
 
               <div id="replayMoveMeta" class="replay-move-meta">
