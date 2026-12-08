@@ -22,6 +22,7 @@ import {
 } from 'firebase/firestore';
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { ACADEMY_MODULES } from './academy-data.js';
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
 const PIECES = { K: '♚', Q: '♛', R: '♜', B: '♝', N: '♞', P: '♟', k: '♚', q: '♛', r: '♜', b: '♝', n: '♞', p: '♟' };
@@ -350,7 +351,7 @@ function reconstructSessionFromRecord(record) {
     const next = nextPosition(board, castling, move);
     const prevEntry = history.at(-1) || null;
     const mover = turn;
-    const tacticalEvents = analyzeTacticalEvents(move, boardBefore, next.board, prevEntry, mover, notation, next.captured);
+    const tacticalEvents = analyzeTacticalEvents(move, boardBefore, next.board, prevEntry, mover, notation, next.captured, next.castling, next.enPassant);
     board = next.board;
     castling = next.castling;
     enPassant = next.enPassant;
@@ -614,10 +615,10 @@ function escapeHtml(str) {
 }
 
 /* ============================================================================
-   MULTI-VIEW SPA ROUTER (HOME / PLAY / ANALYSIS)
+   MULTI-VIEW SPA ROUTER (HOME / PLAY / ANALYSIS / ACADEMY)
    ============================================================================ */
 function switchView(viewName, pushState = true) {
-  const target = ['home', 'play', 'analysis'].includes(viewName) ? viewName : 'home';
+  const target = ['home', 'play', 'analysis', 'academy'].includes(viewName) ? viewName : 'home';
   currentView = target;
   stopReplay();
 
@@ -644,6 +645,8 @@ function switchView(viewName, pushState = true) {
     renderReplay();
   } else if (target === 'play') {
     render();
+  } else if (target === 'academy') {
+    renderAcademyView();
   } else if (target === 'home') {
     renderMatchHistoryDashboard();
     if (knight3DController) knight3DController.requestRender();
@@ -655,6 +658,7 @@ function resolveInitialRoute() {
   const hash = window.location.hash.replace('#', '').toLowerCase();
   if (path === '/play' || hash === 'play') return 'play';
   if (path === '/analysis' || hash === 'analysis' || hash === 'review') return 'analysis';
+  if (path === '/academy' || hash === 'academy') return 'academy';
   return 'home';
 }
 
@@ -1321,8 +1325,7 @@ function renderPromotionPicker() {
 function renderBoardEffects() {
   captureCallout?.classList.add('is-hidden');
   checkAlert?.classList.add('is-hidden');
-  promotionCelebration.classList.toggle('is-hidden', !state.promotionEvent);
-  if (state.promotionEvent) promotionCelebration.textContent = PIECES[state.promotionEvent.piece];
+  promotionCelebration?.classList.add('is-hidden');
   renderTacticalFxLayer(playTacticalFxLayer, state.activeTacticalFx, state.flipped);
 }
 
@@ -2068,7 +2071,7 @@ function makeMove(move, remote = false) {
   const uci = moveToUci(move);
   const next = nextPosition(before, castlingBefore, move);
   const prevEntry = state.history.at(-1) || null;
-  const tacticalEvents = analyzeTacticalEvents(move, before, next.board, prevEntry, mover, notation, next.captured);
+  const tacticalEvents = analyzeTacticalEvents(move, before, next.board, prevEntry, mover, notation, next.captured, next.castling, next.enPassant);
   const review = reviewMove();
   state.board = next.board;
   state.castling = next.castling;
@@ -2120,7 +2123,17 @@ function makeMove(move, remote = false) {
   if (!remote && state.mode === 'online' && socket?.readyState === WebSocket.OPEN) {
     socket.send(JSON.stringify({ type: 'move', move: { from: squareName(move.from), to: squareName(move.to), promotion: move.promotion ? (move.promotionPiece || 'q') : null }, clocks: state.clocks }));
   }
-  if (gameEnded) showGameEndModal();
+  if (gameEnded) {
+    const hasEndFx = Boolean(tacticalEvents?.items?.some((it) => it.type === 'CHECKMATE' || it.type === 'STALEMATE'));
+    const endRevision = state.gameRevision;
+    if (hasEndFx) {
+      setTimeout(() => {
+        if (state && state.gameRevision === endRevision && state.gameOver) showGameEndModal();
+      }, 1150);
+    } else {
+      showGameEndModal();
+    }
+  }
   if (shouldAIMove) scheduleAIMove();
 }
 
@@ -2143,7 +2156,7 @@ function triggerPromotionEffect(move, color) {
 
 /* ============================================================================
    TACTICAL EVENT DETECTION ENGINE & ON-SQUARE SVG / SHOCKWAVE FX RENDERER
-   (Capture, Exchange/Trade, Check, Fork, Castling, and En Passant)
+   (Capture, Exchange/Trade, Check, Fork, Castling, En Passant, Promotion, Checkmate, Stalemate)
    ============================================================================ */
 function triggerTacticalFx(tacticalEvents) {
   clearTimeout(tacticalFxTimer);
@@ -2155,10 +2168,13 @@ function triggerTacticalFx(tacticalEvents) {
     ...tacticalEvents,
     triggerId: `live-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
   };
+  const isMajorFinaleOrPromo = tacticalEvents.items.some((it) =>
+    it.type === 'CHECKMATE' || it.type === 'STALEMATE' || it.type === 'PROMOTION'
+  );
   tacticalFxTimer = setTimeout(() => {
     state.activeTacticalFx = null;
     renderBoardEffects();
-  }, 1900);
+  }, isMajorFinaleOrPromo ? 2600 : 1900);
 }
 
 function squaresAttackedByPiece(board, fromSquare) {
@@ -2266,7 +2282,17 @@ function detectForkTargets(boardAfter, attackerSquare, moverColor) {
   return rawTargets.sort((a, b) => b.value - a.value).slice(0, 4);
 }
 
-function analyzeTacticalEvents(move, boardBefore, boardAfter, prevEntry, moverColor, notation, capturedPiece) {
+function analyzeTacticalEvents(
+  move,
+  boardBefore,
+  boardAfter,
+  prevEntry,
+  moverColor,
+  notation,
+  capturedPiece,
+  castlingAfter = { K: false, Q: false, k: false, q: false },
+  enPassantAfter = null,
+) {
   const items = [];
   const enemyColor = otherColor(moverColor);
 
@@ -2340,7 +2366,24 @@ function analyzeTacticalEvents(move, boardBefore, boardAfter, prevEntry, moverCo
     }
   }
 
-  // 5. Fork (Simultaneous attack on >= 2 high-value / King enemy targets)
+  // 5. Pawn Promotion (Royal Golden Ascension & Crown Burst)
+  if (move.promotion) {
+    const promoKind = (move.promotionPiece || 'q').toLowerCase();
+    const promoChar = moverColor === 'white' ? promoKind.toUpperCase() : promoKind;
+    const promoGlyph = PIECES[promoChar] || '♛';
+    const promoTitle = capitalize(pieceName(promoKind) || 'Queen');
+    items.push({
+      type: 'PROMOTION',
+      shortTag: `👑 Promote ${promoGlyph}`,
+      label: `👑 PROMOTED TO ${promoTitle.toUpperCase()} ${promoGlyph}`,
+      from: { ...move.from },
+      square: { ...move.to },
+      promotedGlyph: promoGlyph,
+      badgeSquare: { ...move.to },
+    });
+  }
+
+  // 6. Fork (Simultaneous attack on >= 2 high-value / King enemy targets)
   const forkTargets = detectForkTargets(boardAfter, move.to, moverColor);
   if (forkTargets.length >= 2) {
     const targetGlyphs = forkTargets.slice(0, 3).map((t) => t.glyph).join(' + ');
@@ -2354,8 +2397,35 @@ function analyzeTacticalEvents(move, boardBefore, boardAfter, prevEntry, moverCo
     });
   }
 
-  // 6. Check (Attacker-to-King crimson laser ray & King danger pulse)
-  if (isKingInCheck(boardAfter, enemyColor)) {
+  // 7. Checkmate vs Stalemate vs Check
+  const enemyInCheck = isKingInCheck(boardAfter, enemyColor);
+  const enemyLegalMoves = allLegalMovesOnBoard(boardAfter, enemyColor, castlingAfter, enPassantAfter);
+  const noEnemyMoves = enemyLegalMoves.length === 0;
+
+  if (enemyInCheck && noEnemyMoves) {
+    const kingSquare = findKing(boardAfter, enemyColor);
+    const checkers = findCheckingSquares(boardAfter, kingSquare, moverColor);
+    const attackers = checkers.length ? checkers : [{ r: move.to.r, c: move.to.c }];
+    items.push({
+      type: 'CHECKMATE',
+      shortTag: '👑 Checkmate#',
+      label: `👑 CHECKMATE! · ${capitalize(moverColor)} Wins`,
+      kingSquare,
+      attackers,
+      badgeSquare: kingSquare || { ...move.to },
+    });
+  } else if (!enemyInCheck && noEnemyMoves) {
+    const enemyKingSquare = findKing(boardAfter, enemyColor);
+    const moverKingSquare = findKing(boardAfter, moverColor);
+    items.push({
+      type: 'STALEMATE',
+      shortTag: '⚖ Stalemate',
+      label: '⚖ STALEMATE! · Draw',
+      kingSquare: enemyKingSquare || { ...move.to },
+      moverKingSquare: moverKingSquare || { ...move.to },
+      badgeSquare: enemyKingSquare || { ...move.to },
+    });
+  } else if (enemyInCheck) {
     const kingSquare = findKing(boardAfter, enemyColor);
     const checkers = findCheckingSquares(boardAfter, kingSquare, moverColor);
     const attackers = checkers.length ? checkers : [{ r: move.to.r, c: move.to.c }];
@@ -2481,6 +2551,20 @@ function renderTacticalFxLayer(layerElement, tacticalEvents, flipped = false, re
       placeBadge(ev.badgeSquare, 'badge-castle', ev.label);
     }
 
+    if (ev.type === 'PROMOTION') {
+      const fromC = squareToBoardCoords(ev.from, flipped);
+      const toC = squareToBoardCoords(ev.square, flipped);
+      svgElements.push(
+        `<line class="fx-ray fx-ray-promotion" x1="${fromC.svgX}" y1="${fromC.svgY}" x2="${toC.svgX}" y2="${toC.svgY}" />`,
+      );
+      domElements.push(
+        `<div class="tactical-shockwave shockwave-promotion-outer" style="left:${toC.xPct}%;top:${toC.yPct}%;"></div>`,
+        `<div class="tactical-shockwave shockwave-promotion-inner" style="left:${toC.xPct}%;top:${toC.yPct}%;"></div>`,
+        `<div class="tactical-ghost-piece promotion-ghost" style="left:${toC.xPct}%;top:${toC.yPct}%;">${escapeHtml(ev.promotedGlyph)}</div>`,
+      );
+      placeBadge(ev.badgeSquare, 'badge-promotion', ev.label);
+    }
+
     if (ev.type === 'FORK') {
       const origin = squareToBoardCoords(ev.from, flipped);
       const forkMarkerId = `${layerElement.id || 'fx'}-forkArrowHead`;
@@ -2516,6 +2600,46 @@ function renderTacticalFxLayer(layerElement, tacticalEvents, flipped = false, re
         placeBadge(ev.kingSquare, 'badge-check', ev.label);
       }
     }
+
+    if (ev.type === 'CHECKMATE') {
+      if (ev.kingSquare) {
+        const kingC = squareToBoardCoords(ev.kingSquare, flipped);
+        const mateMarkerId = `${layerElement.id || 'fx'}-mateArrowHead`;
+        domElements.push(
+          `<div class="tactical-shockwave shockwave-checkmate-outer" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+          `<div class="tactical-shockwave shockwave-checkmate-inner" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+          `<div class="tactical-reticle reticle-checkmate" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+          `<div class="tactical-ghost-piece checkmate-ghost" style="left:${kingC.xPct}%;top:${kingC.yPct}%;">👑</div>`,
+        );
+        ev.attackers.forEach((att) => {
+          const attC = squareToBoardCoords(att, flipped);
+          svgElements.push(
+            `<line class="fx-ray fx-ray-checkmate" x1="${attC.svgX}" y1="${attC.svgY}" x2="${kingC.svgX}" y2="${kingC.svgY}" marker-end="url(#${mateMarkerId})" />`,
+          );
+        });
+        placeBadge(ev.kingSquare, 'badge-checkmate', ev.label);
+      }
+    }
+
+    if (ev.type === 'STALEMATE') {
+      const kingC = squareToBoardCoords(ev.kingSquare, flipped);
+      if (ev.moverKingSquare && (ev.moverKingSquare.r !== ev.kingSquare.r || ev.moverKingSquare.c !== ev.kingSquare.c)) {
+        const moverKingC = squareToBoardCoords(ev.moverKingSquare, flipped);
+        svgElements.push(
+          `<line class="fx-ray fx-ray-stalemate" x1="${moverKingC.svgX}" y1="${moverKingC.svgY}" x2="${kingC.svgX}" y2="${kingC.svgY}" />`,
+        );
+        domElements.push(
+          `<div class="tactical-shockwave shockwave-stalemate-ring" style="left:${moverKingC.xPct}%;top:${moverKingC.yPct}%;"></div>`,
+        );
+      }
+      domElements.push(
+        `<div class="tactical-shockwave shockwave-stalemate-outer" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+        `<div class="tactical-shockwave shockwave-stalemate-ring" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+        `<div class="tactical-reticle reticle-stalemate" style="left:${kingC.xPct}%;top:${kingC.yPct}%;"></div>`,
+        `<div class="tactical-ghost-piece stalemate-ghost" style="left:${kingC.xPct}%;top:${kingC.yPct}%;">⚖</div>`,
+      );
+      placeBadge(ev.kingSquare, 'badge-stalemate', ev.label);
+    }
   }
 
   const pfx = layerElement.id || 'fx';
@@ -2527,6 +2651,9 @@ function renderTacticalFxLayer(layerElement, tacticalEvents, flipped = false, re
         </marker>
         <marker id="${pfx}-checkArrowHead" markerWidth="8" markerHeight="8" refX="6.2" refY="4" orient="auto">
           <path d="M 0 0.8 L 7 4 L 0 7.2 z" fill="#ff4d4f" />
+        </marker>
+        <marker id="${pfx}-mateArrowHead" markerWidth="9" markerHeight="9" refX="6.5" refY="4.5" orient="auto">
+          <path d="M 0 0.8 L 7.8 4.5 L 0 8.2 z" fill="#ffd166" />
         </marker>
       </defs>
       ${svgElements.join('')}
@@ -2543,9 +2670,15 @@ function notationForOnBoard(move, board, castling) {
   const capture = move.capture || move.enPassant ? 'x' : '';
   const pawnFile = kind === 'P' && capture ? FILES[move.from.c] : '';
   const promotion = move.promotion ? `=${(move.promotionPiece || 'q').toUpperCase()}` : '';
-  const next = nextPosition(board, castling, move).board;
-  const givesCheck = isKingInCheck(next, otherColor(colorOf(move.piece)));
-  return `${label}${pawnFile}${capture}${squareName(move.to)}${promotion}${givesCheck ? '+' : ''}`;
+  const nextState = nextPosition(board, castling, move);
+  const enemyColor = otherColor(colorOf(move.piece));
+  const givesCheck = isKingInCheck(nextState.board, enemyColor);
+  let checkSuffix = '';
+  if (givesCheck) {
+    const enemyReplies = allLegalMovesOnBoard(nextState.board, enemyColor, nextState.castling, nextState.enPassant);
+    checkSuffix = enemyReplies.length === 0 ? '#' : '+';
+  }
+  return `${label}${pawnFile}${capture}${squareName(move.to)}${promotion}${checkSuffix}`;
 }
 
 function checkGameEnd() {
@@ -3459,12 +3592,1824 @@ document.querySelectorAll('.panel-tab').forEach((button) => button.addEventListe
   document.querySelector('#insightsPanel').classList.toggle('is-hidden', button.dataset.panel !== 'insights');
 }));
 
+/* ============================================================================
+   KNIGHTFALL CHESS ACADEMY – INTERACTIVE LEARNING SYSTEM & 5-MARK ASSESSMENTS
+   ============================================================================ */
+const ACADEMY_PROGRESS_KEY = 'knightfall-academy-progress-v1';
+const ALL_ACADEMY_LESSONS = ACADEMY_MODULES.flatMap((mod) =>
+  mod.lessons.map((lesson) => ({
+    ...lesson,
+    moduleId: mod.id,
+    moduleTitle: mod.title,
+    moduleKicker: mod.kicker,
+  }))
+);
+
+const academyBoardEl = document.querySelector('#academyBoard');
+const academyTacticalFxLayer = document.querySelector('#academyTacticalFxLayer');
+
+let academyProgress = loadAcademyProgress();
+let academyUI = {
+  mode: 'dashboard', // 'dashboard' | 'lesson'
+  moduleFilter: 'all',
+  activeLessonId: ALL_ACADEMY_LESSONS[0]?.id || 'm1-l1',
+  activeStage: 'intro', // 'intro' | 'demo' | 'practice' | 'assessment'
+  demoIndex: 0,
+  practiceIndex: 0,
+  practiceSolved: {}, // { [idx]: boolean }
+  flipped: false,
+  demoReplayTimer: null,
+  aiReplyTimer: null,
+  fxTimer: null,
+  boardState: {
+    fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+    board: createInitialBoard(),
+    turn: 'white',
+    castling: { K: true, Q: true, k: true, q: true },
+    enPassant: null,
+    selected: null,
+    legalMoves: [],
+    lastMove: null,
+    highlights: [],
+    feedbackSquares: [], // [{ square: 'e4', type: 'correct' | 'wrong' }]
+    activeTacticalFx: null,
+  },
+  assessment: {
+    started: false,
+    finished: false,
+    currentIndex: 0,
+    answeredCurrent: false,
+    answers: [], // [{ questionId, isCorrect, marks, selectedText, explanation }]
+    resultReport: null,
+  },
+};
+
+function todayIsoDate() {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function loadAcademyProgress() {
+  const defaultUnlocked = [ALL_ACADEMY_LESSONS[0]?.id || 'm1-l1'];
+  try {
+    const raw = localStorage.getItem(ACADEMY_PROGRESS_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const unlockedSet = new Set([...defaultUnlocked, ...(Array.isArray(parsed.unlockedLessons) ? parsed.unlockedLessons : [])]);
+      const completedLessons = parsed.completedLessons && typeof parsed.completedLessons === 'object' ? parsed.completedLessons : {};
+      // Ensure any lesson after a passed lesson is unlocked
+      ALL_ACADEMY_LESSONS.forEach((lesson, idx) => {
+        if (completedLessons[lesson.id]?.passed && ALL_ACADEMY_LESSONS[idx + 1]) {
+          unlockedSet.add(ALL_ACADEMY_LESSONS[idx + 1].id);
+        }
+      });
+      return {
+        unlockedLessons: Array.from(unlockedSet),
+        completedLessons,
+        streakDays: Math.max(1, Number(parsed.streakDays) || 1),
+        lastStudyDate: parsed.lastStudyDate || todayIsoDate(),
+        lastActiveLessonId: parsed.lastActiveLessonId || defaultUnlocked[0],
+      };
+    }
+  } catch {
+    /* ignore malformed localStorage */
+  }
+  return {
+    unlockedLessons: defaultUnlocked,
+    completedLessons: {},
+    streakDays: 1,
+    lastStudyDate: todayIsoDate(),
+    lastActiveLessonId: defaultUnlocked[0],
+  };
+}
+
+function saveAcademyProgress() {
+  const today = todayIsoDate();
+  if (academyProgress.lastStudyDate !== today) {
+    const prev = new Date(academyProgress.lastStudyDate);
+    const curr = new Date(today);
+    const diffDays = Math.round((curr - prev) / (1000 * 60 * 60 * 24));
+    if (diffDays === 1) {
+      academyProgress.streakDays = (academyProgress.streakDays || 1) + 1;
+    } else if (diffDays > 1) {
+      academyProgress.streakDays = 1;
+    }
+    academyProgress.lastStudyDate = today;
+  }
+  try {
+    localStorage.setItem(ACADEMY_PROGRESS_KEY, JSON.stringify(academyProgress));
+  } catch {
+    /* ignore */
+  }
+}
+
+function getAcademyLessonById(lessonId) {
+  return ALL_ACADEMY_LESSONS.find((l) => l.id === lessonId) || ALL_ACADEMY_LESSONS[0];
+}
+
+function isAcademyLessonUnlocked(lessonId) {
+  return academyProgress.unlockedLessons.includes(lessonId) || Boolean(academyProgress.completedLessons[lessonId]);
+}
+
+function getRecommendedAcademyLesson() {
+  // First unlocked lesson that is not yet passed
+  for (const lesson of ALL_ACADEMY_LESSONS) {
+    if (isAcademyLessonUnlocked(lesson.id) && !academyProgress.completedLessons[lesson.id]?.passed) {
+      return lesson;
+    }
+  }
+  // If all unlocked lessons are passed, return the last lesson or next sequential
+  const lastCompletedIdx = ALL_ACADEMY_LESSONS.findIndex((l) => !academyProgress.completedLessons[l.id]?.passed);
+  if (lastCompletedIdx >= 0) return ALL_ACADEMY_LESSONS[lastCompletedIdx];
+  return ALL_ACADEMY_LESSONS[ALL_ACADEMY_LESSONS.length - 1];
+}
+
+function parseFenToAcademyBoard(fenString) {
+  const safeFen = (fenString || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1').trim();
+  const parts = safeFen.split(/\s+/);
+  const placement = parts[0] || 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR';
+  const turnChar = parts[1] || 'w';
+  const castlingStr = parts[2] || '-';
+  const epStr = parts[3] || '-';
+
+  const board = Array.from({ length: 8 }, () => Array(8).fill(null));
+  const rows = placement.split('/');
+  for (let r = 0; r < 8; r += 1) {
+    const rowStr = rows[r] || '8';
+    let c = 0;
+    for (const ch of rowStr) {
+      if (c >= 8) break;
+      if (/[1-8]/.test(ch)) {
+        c += Number(ch);
+      } else {
+        board[r][c] = ch;
+        c += 1;
+      }
+    }
+  }
+
+  const castling = {
+    K: castlingStr.includes('K'),
+    Q: castlingStr.includes('Q'),
+    k: castlingStr.includes('k'),
+    q: castlingStr.includes('q'),
+  };
+
+  let enPassant = null;
+  if (epStr && epStr !== '-' && /^[a-h][1-8]$/.test(epStr)) {
+    enPassant = nameToSquare(epStr);
+  }
+
+  return {
+    fen: safeFen,
+    board,
+    turn: turnChar === 'b' ? 'black' : 'white',
+    castling,
+    enPassant,
+  };
+}
+
+function loadAcademyBoardPosition(fenString, highlights = []) {
+  clearTimeout(academyUI.demoReplayTimer);
+  clearTimeout(academyUI.aiReplyTimer);
+  clearTimeout(academyUI.fxTimer);
+  const parsed = parseFenToAcademyBoard(fenString);
+  academyUI.boardState = {
+    ...parsed,
+    selected: null,
+    legalMoves: [],
+    lastMove: null,
+    highlights: Array.isArray(highlights) ? [...highlights] : [],
+    feedbackSquares: [],
+    activeTacticalFx: null,
+  };
+  renderAcademyBoard();
+}
+
+function triggerAcademyTacticalFx(tacticalEvents) {
+  clearTimeout(academyUI.fxTimer);
+  if (!tacticalEvents || !tacticalEvents.items || !tacticalEvents.items.length) {
+    academyUI.boardState.activeTacticalFx = null;
+    renderTacticalFxLayer(academyTacticalFxLayer, null, academyUI.flipped);
+    return;
+  }
+  academyUI.boardState.activeTacticalFx = {
+    ...tacticalEvents,
+    triggerId: `acad-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+  };
+  renderTacticalFxLayer(academyTacticalFxLayer, academyUI.boardState.activeTacticalFx, academyUI.flipped);
+  academyUI.fxTimer = setTimeout(() => {
+    academyUI.boardState.activeTacticalFx = null;
+    renderTacticalFxLayer(academyTacticalFxLayer, null, academyUI.flipped);
+  }, 2200);
+}
+
+function setAcademyTutorFeedback(kicker, title, body, tone = 'neutral') {
+  const box = document.querySelector('#academyTutorFeedbackBox');
+  const kickerEl = document.querySelector('#academyTutorFeedbackKicker');
+  const titleEl = document.querySelector('#academyTutorFeedbackTitle');
+  const bodyEl = document.querySelector('#academyTutorFeedbackBody');
+  if (!box || !kickerEl || !titleEl || !bodyEl) return;
+
+  box.classList.remove('tone-success', 'tone-error', 'tone-hint', 'tone-neutral');
+  box.classList.add(`tone-${tone}`);
+  kickerEl.textContent = kicker;
+  titleEl.textContent = title;
+  bodyEl.textContent = body;
+}
+
+function renderAcademyBoard() {
+  if (!academyBoardEl) return;
+  academyBoardEl.innerHTML = '';
+  const bs = academyUI.boardState;
+  const rows = academyUI.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+  const cols = academyUI.flipped ? [...Array(8).keys()].reverse() : [...Array(8).keys()];
+
+  rows.forEach((row, displayRow) => {
+    cols.forEach((col, displayCol) => {
+      const piece = bs.board[row]?.[col];
+      const sqObj = { r: row, c: col };
+      const sqName = squareName(sqObj);
+      const legalMove = bs.legalMoves.find((m) => m.to.r === row && m.to.c === col);
+      const isHighlighted = bs.highlights.includes(sqName);
+      const fb = bs.feedbackSquares.find((f) => f.square === sqName);
+
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = `square ${(row + col) % 2 ? 'dark' : ''}`;
+      button.dataset.row = row;
+      button.dataset.col = col;
+      button.dataset.square = sqName;
+      button.setAttribute('role', 'gridcell');
+      button.setAttribute('aria-label', `${sqName}${piece ? ` ${pieceName(piece)}` : ''}`);
+
+      if (bs.selected?.r === row && bs.selected?.c === col) button.classList.add('selected');
+      if (legalMove) button.classList.add(legalMove.capture || legalMove.enPassant ? 'capture' : 'legal');
+      if ([bs.lastMove?.from, bs.lastMove?.to].some((mSq) => mSq?.r === row && mSq?.c === col)) {
+        button.classList.add('last-move');
+      }
+      if (isHighlighted) button.classList.add('academy-highlight-square');
+      if (fb) button.classList.add(fb.type === 'correct' ? 'academy-square-correct' : 'academy-square-wrong');
+      if (
+        isKingInCheck(bs.board, bs.turn) &&
+        piece?.toLowerCase() === 'k' &&
+        colorOf(piece) === bs.turn
+      ) {
+        button.classList.add('in-check');
+      }
+
+      if (displayCol === 0) button.insertAdjacentHTML('beforeend', `<span class="rank-coord">${8 - row}</span>`);
+      if (displayRow === 7) button.insertAdjacentHTML('beforeend', `<span class="coord">${FILES[col]}</span>`);
+      if (piece) {
+        button.insertAdjacentHTML(
+          'beforeend',
+          `<span class="piece ${colorOf(piece) === 'black' ? 'black' : 'white'}">${PIECES[piece]}</span>`
+        );
+      }
+      academyBoardEl.appendChild(button);
+    });
+  });
+
+  renderTacticalFxLayer(academyTacticalFxLayer, bs.activeTacticalFx, academyUI.flipped);
+}
+
+function renderAcademyView() {
+  renderAcademyDashboard();
+  const dashboardEl = document.querySelector('#academyDashboardSection');
+  const workspaceEl = document.querySelector('#academyLessonWorkspace');
+  const toggleBtn = document.querySelector('#academyToggleDashboardBtn');
+
+  if (academyUI.mode === 'lesson') {
+    dashboardEl?.classList.add('is-hidden');
+    workspaceEl?.classList.remove('is-hidden');
+    if (toggleBtn) toggleBtn.textContent = '← All 6 Modules & Progress Dashboard';
+    renderAcademyLessonWorkspace();
+  } else {
+    dashboardEl?.classList.remove('is-hidden');
+    workspaceEl?.classList.add('is-hidden');
+    if (toggleBtn) toggleBtn.textContent = 'Resume Active Lesson →';
+  }
+}
+
+function renderAcademyDashboard() {
+  const totalLessons = ALL_ACADEMY_LESSONS.length;
+  const completedEntries = Object.entries(academyProgress.completedLessons);
+  const passedCount = completedEntries.filter(([, data]) => data?.passed).length;
+  const totalPossibleMarks = totalLessons * 5;
+  const earnedMarks = ALL_ACADEMY_LESSONS.reduce(
+    (sum, lesson) => sum + (Number(academyProgress.completedLessons[lesson.id]?.bestMarks) || 0),
+    0
+  );
+  const testedLessonsCount = completedEntries.length;
+  const avgMarks = testedLessonsCount
+    ? (
+        completedEntries.reduce((sum, [, data]) => sum + (Number(data?.bestMarks) || 0), 0) /
+        testedLessonsCount
+      ).toFixed(1)
+    : null;
+  const avgPct = testedLessonsCount ? Math.round(((Number(avgMarks) || 0) / 5) * 100) : 0;
+
+  const recommended = getRecommendedAcademyLesson();
+  const currentModule = ACADEMY_MODULES.find((m) => m.id === recommended.moduleId) || ACADEMY_MODULES[0];
+
+  // Hero recommended card
+  const nextTitleEl = document.querySelector('#academyNextLessonTitle');
+  const nextDescEl = document.querySelector('#academyNextLessonDesc');
+  if (nextTitleEl) {
+    nextTitleEl.textContent = `Module ${recommended.moduleNumber} · Lesson ${recommended.lessonNumber}: ${recommended.title}`;
+  }
+  if (nextDescEl) {
+    nextDescEl.textContent = recommended.subtitle;
+  }
+
+  // Stats grid
+  const statCompletedEl = document.querySelector('#academyStatCompleted');
+  const progressFillEl = document.querySelector('#academyOverallProgressFill');
+  const statModNameEl = document.querySelector('#academyStatModuleName');
+  const statTotalMarksEl = document.querySelector('#academyStatTotalMarks');
+  const statAvgMarksEl = document.querySelector('#academyStatAvgMarks');
+  const statStreakEl = document.querySelector('#academyStatStreak');
+  const statUnlockedEl = document.querySelector('#academyStatUnlockedCount');
+  const statWeakHeadlineEl = document.querySelector('#academyStatWeakHeadline');
+  const statWeakListEl = document.querySelector('#academyStatWeakList');
+
+  const pctCompleted = Math.round((passedCount / totalLessons) * 100);
+  if (statCompletedEl) statCompletedEl.textContent = `${passedCount} / ${totalLessons}`;
+  if (progressFillEl) progressFillEl.style.width = `${pctCompleted}%`;
+  if (statModNameEl) statModNameEl.textContent = `Current: ${currentModule.title}`;
+  if (statTotalMarksEl) statTotalMarksEl.textContent = `${earnedMarks} / ${totalPossibleMarks} Marks`;
+  if (statAvgMarksEl) {
+    statAvgMarksEl.textContent = avgMarks
+      ? `Average score: ${avgMarks} / 5.0 (${avgPct}%) across ${testedLessonsCount} tested lesson${testedLessonsCount === 1 ? '' : 's'}`
+      : 'Average score: — / 5.0 (Take your first 5-mark lesson test)';
+  }
+  if (statStreakEl) {
+    const days = academyProgress.streakDays || 1;
+    statStreakEl.textContent = `${days} Day${days === 1 ? '' : 's'} Active Streak`;
+  }
+  if (statUnlockedEl) {
+    statUnlockedEl.textContent = `${academyProgress.unlockedLessons.length} of ${totalLessons} lessons unlocked · Score 4/5+ to advance`;
+  }
+
+  // Weak topics radar
+  const weakLessons = ALL_ACADEMY_LESSONS.filter((lesson) => {
+    const rec = academyProgress.completedLessons[lesson.id];
+    return rec && Number(rec.bestMarks) <= 3;
+  });
+  if (weakLessons.length > 0) {
+    if (statWeakHeadlineEl) statWeakHeadlineEl.textContent = `${weakLessons.length} Topic${weakLessons.length === 1 ? '' : 's'} Need Revision`;
+    if (statWeakListEl) {
+      statWeakListEl.textContent = `Recommended revision: ${weakLessons.map((l) => l.title).slice(0, 2).join(', ')}`;
+    }
+  } else if (testedLessonsCount > 0) {
+    if (statWeakHeadlineEl) statWeakHeadlineEl.textContent = 'Strong Mastery';
+    if (statWeakListEl) statWeakListEl.textContent = 'All tested lessons passed with 4/5 or 5/5 marks!';
+  } else {
+    if (statWeakHeadlineEl) statWeakHeadlineEl.textContent = 'All Clear';
+    if (statWeakListEl) statWeakListEl.textContent = 'Complete 5-mark lesson tests to spot topics needing revision.';
+  }
+
+  // Module filters
+  document.querySelectorAll('#academyModuleFilters [data-module-filter]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.moduleFilter === academyUI.moduleFilter);
+  });
+
+  // Render modules roadmap grid
+  const container = document.querySelector('#academyModulesContainer');
+  if (!container) return;
+
+  const visibleModules =
+    academyUI.moduleFilter === 'all'
+      ? ACADEMY_MODULES
+      : ACADEMY_MODULES.filter((m) => m.id === academyUI.moduleFilter);
+
+  container.innerHTML = visibleModules
+    .map((mod) => {
+      const modPassed = mod.lessons.filter((l) => academyProgress.completedLessons[l.id]?.passed).length;
+      const modTotal = mod.lessons.length;
+      const modMarks = mod.lessons.reduce(
+        (sum, l) => sum + (Number(academyProgress.completedLessons[l.id]?.bestMarks) || 0),
+        0
+      );
+
+      const lessonsHtml = mod.lessons
+        .map((lesson) => {
+          const unlocked = isAcademyLessonUnlocked(lesson.id);
+          const record = academyProgress.completedLessons[lesson.id];
+          const passed = Boolean(record?.passed);
+          const bestMarks = record?.bestMarks ?? null;
+          const isRecommended = recommended.id === lesson.id;
+
+          let statusBadge = '<span class="academy-lesson-badge badge-locked">🔒 Locked · Pass previous test (4/5+)</span>';
+          if (passed) {
+            statusBadge = `<span class="academy-lesson-badge badge-passed">✓ Passed · Best: ${bestMarks}/5 Marks</span>`;
+          } else if (bestMarks !== null) {
+            statusBadge = `<span class="academy-lesson-badge badge-revision">↻ Revision Needed · Best: ${bestMarks}/5 Marks</span>`;
+          } else if (unlocked) {
+            statusBadge = `<span class="academy-lesson-badge badge-unlocked">${isRecommended ? '★ Up Next · Available' : 'Available to Start'}</span>`;
+          }
+
+          return `
+            <article class="academy-lesson-card ${passed ? 'is-passed' : unlocked ? 'is-unlocked' : 'is-locked'} ${isRecommended ? 'is-recommended' : ''}">
+              <div class="academy-lesson-card-top">
+                <span class="academy-lesson-num">Module ${mod.number} · Lesson ${lesson.lessonNumber}</span>
+                ${statusBadge}
+              </div>
+              <h4>${escapeHtml(lesson.title)}</h4>
+              <p>${escapeHtml(lesson.subtitle)}</p>
+              <div class="academy-lesson-meta">
+                <span>4 Interactive Stages</span>
+                <span>•</span>
+                <span>${lesson.practice.length} Guided Board Exercises</span>
+                <span>•</span>
+                <span>5-Mark Mastery Test</span>
+              </div>
+              <div class="academy-lesson-actions">
+                <button type="button" class="button ${isRecommended || unlocked ? 'button-primary' : 'button-quiet'} academy-open-lesson-btn" data-open-lesson="${lesson.id}">
+                  ${passed ? 'Review Lesson & Retake Test' : unlocked ? 'Start Interactive Lesson →' : 'Preview Lesson (Practice Mode)'}
+                </button>
+                ${
+                  record
+                    ? `<button type="button" class="button button-quiet academy-open-test-btn" data-open-lesson-test="${lesson.id}">5-Mark Test (${bestMarks}/5)</button>`
+                    : ''
+                }
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+
+      return `
+        <section class="academy-module-block" data-module-id="${mod.id}">
+          <div class="academy-module-header">
+            <div>
+              <span class="section-kicker">${escapeHtml(mod.kicker)}</span>
+              <h3>${escapeHtml(mod.title)}</h3>
+              <p>${escapeHtml(mod.description)}</p>
+            </div>
+            <div class="academy-module-progress-pill">
+              <strong>${modPassed} / ${modTotal} Lessons Passed</strong>
+              <span>${modMarks} / ${modTotal * 5} Marks Earned</span>
+            </div>
+          </div>
+          <div class="academy-lessons-row">
+            ${lessonsHtml}
+          </div>
+        </section>
+      `;
+    })
+    .join('');
+}
+
+function openAcademyLesson(lessonId, initialStage = 'intro') {
+  const lesson = getAcademyLessonById(lessonId);
+  academyUI.mode = 'lesson';
+  academyUI.activeLessonId = lesson.id;
+  academyUI.activeStage = initialStage;
+  academyUI.demoIndex = 0;
+  academyUI.practiceIndex = 0;
+  academyUI.practiceSolved = {};
+  academyUI.flipped = false;
+  academyUI.assessment = {
+    started: false,
+    finished: false,
+    currentIndex: 0,
+    answeredCurrent: false,
+    answers: [],
+    resultReport: null,
+  };
+  academyProgress.lastActiveLessonId = lesson.id;
+  saveAcademyProgress();
+
+  renderAcademyView();
+  window.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+function switchAcademyStage(stageName) {
+  const validStages = ['intro', 'demo', 'practice', 'assessment'];
+  const nextStage = validStages.includes(stageName) ? stageName : 'intro';
+  academyUI.activeStage = nextStage;
+  renderAcademyLessonWorkspace();
+}
+
+function renderAcademyLessonWorkspace() {
+  const lesson = getAcademyLessonById(academyUI.activeLessonId);
+  const kickerEl = document.querySelector('#academyActiveModuleKicker');
+  const titleEl = document.querySelector('#academyActiveLessonTitle');
+  const bestBadgeEl = document.querySelector('#academyCurrentLessonBestBadge');
+
+  if (kickerEl) kickerEl.textContent = `${lesson.moduleTitle} · Lesson ${lesson.lessonNumber}`;
+  if (titleEl) titleEl.textContent = lesson.title;
+
+  const rec = academyProgress.completedLessons[lesson.id];
+  if (bestBadgeEl) {
+    if (rec) {
+      bestBadgeEl.textContent = `Best Score: ${rec.bestMarks}/5 (${rec.passed ? 'Passed' : 'Revision'})`;
+      bestBadgeEl.className = `academy-lesson-score-pill ${rec.passed ? 'is-passed' : 'is-revision'}`;
+    } else {
+      bestBadgeEl.textContent = 'Not tested yet (0/5)';
+      bestBadgeEl.className = 'academy-lesson-score-pill';
+    }
+  }
+
+  // Update stepper active state
+  document.querySelectorAll('#academyStageStepper [data-academy-stage]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.academyStage === academyUI.activeStage);
+  });
+
+  // Render active stage
+  if (academyUI.activeStage === 'intro') {
+    renderAcademyIntroStage(lesson);
+  } else if (academyUI.activeStage === 'demo') {
+    renderAcademyDemoStage(lesson);
+  } else if (academyUI.activeStage === 'practice') {
+    renderAcademyPracticeStage(lesson);
+  } else if (academyUI.activeStage === 'assessment') {
+    renderAcademyAssessmentStage(lesson);
+  }
+}
+
+function setAcademyBanner(tagText, promptText) {
+  const tagEl = document.querySelector('#academyBoardModeTag');
+  const promptEl = document.querySelector('#academyBoardPromptText');
+  if (tagEl) tagEl.textContent = tagText;
+  if (promptEl) promptEl.textContent = promptText;
+}
+
+function updateAcademyStageFooter(prevLabel, prevAction, nextLabel, nextAction) {
+  const prevBtn = document.querySelector('#academyPrevStageBtn');
+  const nextBtn = document.querySelector('#academyNextStageBtn');
+  if (prevBtn) {
+    prevBtn.innerHTML = prevLabel;
+    prevBtn.onclick = prevAction;
+  }
+  if (nextBtn) {
+    nextBtn.innerHTML = nextLabel;
+    nextBtn.onclick = nextAction;
+  }
+}
+
+/* ----------------------------------------------------------------------------
+   STAGE 1: INTRODUCTION & CONCEPT BREAKDOWN
+   ---------------------------------------------------------------------------- */
+function renderAcademyIntroStage(lesson) {
+  loadAcademyBoardPosition(lesson.initialFen, lesson.highlightSquares || []);
+  setAcademyBanner(
+    'Stage 1 · Interactive Concept Board',
+    'Click any piece or highlighted square on the chessboard to inspect its coordinates and legal moves!'
+  );
+
+  const stageContent = document.querySelector('#academyStageContent');
+  if (!stageContent) return;
+
+  const paragraphsHtml = (lesson.intro.paragraphs || [])
+    .map((p) => `<p class="academy-body-paragraph">${escapeHtml(p)}</p>`)
+    .join('');
+
+  const conceptsHtml = (lesson.intro.keyConcepts || [])
+    .map(
+      (c) => `
+      <div class="academy-concept-card">
+        <strong>${escapeHtml(c.label)}</strong>
+        <span>${escapeHtml(c.text)}</span>
+      </div>
+    `
+    )
+    .join('');
+
+  stageContent.innerHTML = `
+    <div class="academy-stage-panel">
+      <div class="academy-stage-eyebrow">Stage 1 of 4 · Concept Introduction</div>
+      <h4 class="academy-stage-headline">${escapeHtml(lesson.intro.headline)}</h4>
+      <div class="academy-paragraphs-stack">
+        ${paragraphsHtml}
+      </div>
+      <div class="academy-concepts-grid">
+        ${conceptsHtml}
+      </div>
+    </div>
+  `;
+
+  setAcademyTutorFeedback(
+    'Personal Chess Tutor · Interactive Exploration',
+    'Try clicking any piece on the chessboard!',
+    'When you click a piece on the board on the left, I will highlight all of its legal squares and explain how it moves in this position.',
+    'neutral'
+  );
+
+  updateAcademyStageFooter(
+    '← Back to Curriculum',
+    () => {
+      academyUI.mode = 'dashboard';
+      renderAcademyView();
+    },
+    'Next: Visual Board Demonstration <span>→</span>',
+    () => switchAcademyStage('demo')
+  );
+}
+
+/* ----------------------------------------------------------------------------
+   STAGE 2: VISUAL BOARD DEMONSTRATION
+   ---------------------------------------------------------------------------- */
+function renderAcademyDemoStage(lesson) {
+  const demos = lesson.demos || [];
+  const safeIndex = Math.max(0, Math.min(demos.length - 1, academyUI.demoIndex));
+  academyUI.demoIndex = safeIndex;
+  const activeDemo = demos[safeIndex] || {
+    title: lesson.title,
+    fen: lesson.initialFen,
+    highlights: lesson.highlightSquares || [],
+    explanation: '',
+  };
+
+  loadAcademyBoardPosition(activeDemo.fen, activeDemo.highlights || []);
+  setAcademyBanner('Stage 2 · Visual Demonstration', activeDemo.title);
+
+  const stageContent = document.querySelector('#academyStageContent');
+  if (!stageContent) return;
+
+  const tabsHtml = demos
+    .map(
+      (d, idx) => `
+      <button type="button" class="academy-substep-btn ${idx === safeIndex ? 'active' : ''}" data-demo-step="${idx}">
+        Demo ${idx + 1}: ${escapeHtml(d.title.replace(/^\d+\.\s*/, ''))}
+      </button>
+    `
+    )
+    .join('');
+
+  const highlightBadges = (activeDemo.highlights || [])
+    .map((sq) => `<span class="academy-sq-chip">${escapeHtml(sq)}</span>`)
+    .join('');
+
+  stageContent.innerHTML = `
+    <div class="academy-stage-panel">
+      <div class="academy-stage-eyebrow">Stage 2 of 4 · Interactive Board Demonstration (${safeIndex + 1} of ${demos.length})</div>
+      <div class="academy-substep-tabs">${tabsHtml}</div>
+      <div class="academy-demo-showcase">
+        <h4>${escapeHtml(activeDemo.title)}</h4>
+        <p class="academy-body-paragraph">${escapeHtml(activeDemo.explanation)}</p>
+        <div class="academy-demo-squares-row">
+          <span>Key highlighted squares on board:</span>
+          <div class="academy-sq-chip-list">${highlightBadges || '<span class="academy-sq-chip">Full board</span>'}</div>
+        </div>
+        <div class="academy-demo-actions">
+          <button type="button" class="button button-quiet" id="academyInlineReplayDemoBtn">▶ Animate Highlight Sequence on Board</button>
+          ${
+            safeIndex < demos.length - 1
+              ? `<button type="button" class="button button-primary" id="academyNextDemoStepBtn">Show Demo ${safeIndex + 2} →</button>`
+              : `<button type="button" class="button button-primary" id="academyGoPracticeFromDemoBtn">Start Guided Practice Exercises →</button>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+
+  setAcademyTutorFeedback(
+    `Board Demonstration ${safeIndex + 1} of ${demos.length}`,
+    activeDemo.title,
+    'Look at the glowing highlighted squares on the chessboard. You can also click any piece on the board to see all of its legal moves!',
+    'neutral'
+  );
+
+  updateAcademyStageFooter(
+    '← Stage 1: Introduction',
+    () => switchAcademyStage('intro'),
+    'Next: Guided Board Practice <span>→</span>',
+    () => switchAcademyStage('practice')
+  );
+}
+
+function animateCurrentDemoSequence() {
+  const lesson = getAcademyLessonById(academyUI.activeLessonId);
+  if (academyUI.activeStage !== 'demo') {
+    switchAcademyStage('demo');
+  }
+  const activeDemo = lesson.demos?.[academyUI.demoIndex];
+  if (!activeDemo) return;
+  const squares = activeDemo.highlights || [];
+  if (!squares.length) {
+    loadAcademyBoardPosition(activeDemo.fen, []);
+    return;
+  }
+
+  clearTimeout(academyUI.demoReplayTimer);
+  let step = 0;
+  academyUI.boardState.highlights = [];
+  renderAcademyBoard();
+
+  const tick = () => {
+    if (step < squares.length) {
+      const sqName = squares[step];
+      academyUI.boardState.highlights = squares.slice(0, step + 1);
+      const sqCoords = nameToSquare(sqName);
+      triggerAcademyTacticalFx({
+        items: [
+          {
+            type: 'CAPTURE',
+            square: sqCoords,
+            capturedGlyph: '★',
+            points: 1,
+            label: `Focus: ${sqName.toUpperCase()}`,
+            badgeSquare: sqCoords,
+          },
+        ],
+      });
+      renderAcademyBoard();
+      step += 1;
+      academyUI.demoReplayTimer = setTimeout(tick, 620);
+    } else {
+      academyUI.boardState.highlights = [...squares];
+      renderAcademyBoard();
+    }
+  };
+  tick();
+}
+
+/* ----------------------------------------------------------------------------
+   STAGE 3: GUIDED INTERACTIVE BOARD PRACTICE
+   ---------------------------------------------------------------------------- */
+function renderAcademyPracticeStage(lesson) {
+  const practices = lesson.practice || [];
+  const safeIndex = Math.max(0, Math.min(practices.length - 1, academyUI.practiceIndex));
+  academyUI.practiceIndex = safeIndex;
+  const activePractice = practices[safeIndex];
+  if (!activePractice) return;
+
+  const initialHighlights = activePractice.type === 'click-square' ? [] : [];
+  loadAcademyBoardPosition(activePractice.fen, initialHighlights);
+  setAcademyBanner(
+    `Stage 3 · Guided Practice (${safeIndex + 1}/${practices.length})`,
+    activePractice.prompt
+  );
+
+  const stageContent = document.querySelector('#academyStageContent');
+  if (!stageContent) return;
+
+  const isSolved = Boolean(academyUI.practiceSolved[safeIndex]);
+
+  const tabsHtml = practices
+    .map(
+      (p, idx) => `
+      <button type="button" class="academy-substep-btn ${idx === safeIndex ? 'active' : ''} ${academyUI.practiceSolved[idx] ? 'is-solved' : ''}" data-practice-step="${idx}">
+        ${academyUI.practiceSolved[idx] ? '✓ ' : ''}Exercise ${idx + 1}
+      </button>
+    `
+    )
+    .join('');
+
+  stageContent.innerHTML = `
+    <div class="academy-stage-panel">
+      <div class="academy-stage-eyebrow">Stage 3 of 4 · Hands-On Chessboard Practice</div>
+      <div class="academy-substep-tabs">${tabsHtml}</div>
+      <div class="academy-practice-card ${isSolved ? 'is-solved' : ''}">
+        <div class="academy-practice-type-badge">
+          ${activePractice.type === 'click-square' ? '🎯 Target Square Challenge' : '♟ Interactive Legal Move Challenge'}
+        </div>
+        <h4>${escapeHtml(activePractice.prompt)}</h4>
+        <p class="academy-practice-instruction">
+          ${
+            activePractice.type === 'click-square'
+              ? 'Click the correct target square directly on the interactive chessboard on the left.'
+              : 'Click your piece on the chessboard to see its legal moves, then click the target destination square to play your move.'
+          }
+        </p>
+        <div class="academy-practice-actions">
+          <button type="button" class="button button-quiet" id="academyInlineHintBtn">💡 Ask Personal Tutor for a Hint</button>
+          <button type="button" class="button button-quiet" id="academyInlineResetPracticeBtn">↻ Reset Board</button>
+          ${
+            safeIndex < practices.length - 1
+              ? `<button type="button" class="button button-primary" id="academyNextPracticeStepBtn">Next Practice Challenge (${safeIndex + 2}/${practices.length}) →</button>`
+              : `<button type="button" class="button button-primary" id="academyGoAssessmentFromPracticeBtn">Proceed to 5-Mark Mastery Test →</button>`
+          }
+        </div>
+      </div>
+    </div>
+  `;
+
+  if (isSolved) {
+    setAcademyTutorFeedback(
+      'Exercise Completed ✓',
+      'Excellent work on this board challenge!',
+      activePractice.successFeedback,
+      'success'
+    );
+  } else {
+    setAcademyTutorFeedback(
+      'Your Turn on the Chessboard',
+      'Make your move on the board to test your understanding',
+      activePractice.type === 'click-square'
+        ? 'Tap the square on the chessboard that answers the challenge above. Need a nudge? Click "Ask Personal Tutor for a Hint".'
+        : 'Select the piece you want to move on the chessboard, then tap its destination square.',
+      'neutral'
+    );
+  }
+
+  updateAcademyStageFooter(
+    '← Stage 2: Demonstration',
+    () => switchAcademyStage('demo'),
+    'Next: Summary & 5-Mark Test <span>→</span>',
+    () => switchAcademyStage('assessment')
+  );
+}
+
+/* ----------------------------------------------------------------------------
+   STAGE 4: LESSON SUMMARY & AUTOMATIC 5-MARK ASSESSMENT (5 QUESTIONS × 1 MARK)
+   ---------------------------------------------------------------------------- */
+function renderAcademyAssessmentStage(lesson) {
+  const stageContent = document.querySelector('#academyStageContent');
+  if (!stageContent) return;
+
+  const asm = academyUI.assessment;
+  const questions = lesson.assessment || [];
+
+  // Case A: Assessment not started yet -> Show Lesson Summary + Start 5-Mark Test CTA
+  if (!asm.started && !asm.finished) {
+    loadAcademyBoardPosition(lesson.initialFen, lesson.highlightSquares || []);
+    setAcademyBanner(
+      'Stage 4 · Summary & 5-Mark Mastery Test',
+      'Review the key takeaways below, then start your 5-Mark Assessment!'
+    );
+
+    const summaryListHtml = (lesson.summary || [])
+      .map((item) => `<li>${escapeHtml(item)}</li>`)
+      .join('');
+
+    const existingRecord = academyProgress.completedLessons[lesson.id];
+    const attemptHistoryHtml =
+      existingRecord?.attempts?.length > 0
+        ? `
+        <div class="academy-attempts-mini">
+          <span class="section-kicker">Your Previous Assessment Attempts (${existingRecord.attempts.length})</span>
+          <div class="academy-attempts-chips">
+            ${existingRecord.attempts
+              .slice(-5)
+              .reverse()
+              .map(
+                (att, i) =>
+                  `<span class="academy-attempt-chip ${att.marks >= 4 ? 'pass' : 'retry'}">Attempt #${
+                    existingRecord.attempts.length - i
+                  }: ${att.marks}/5 (${att.percentage}%)</span>`
+              )
+              .join('')}
+          </div>
+        </div>
+      `
+        : '';
+
+    stageContent.innerHTML = `
+      <div class="academy-stage-panel">
+        <div class="academy-stage-eyebrow">Stage 4 of 4 · Lesson Summary &amp; 5-Mark Assessment</div>
+        <div class="academy-summary-box">
+          <h4>Key Takeaways from ${escapeHtml(lesson.title)}</h4>
+          <ul class="academy-summary-list">
+            ${summaryListHtml}
+          </ul>
+        </div>
+
+        <div class="academy-assessment-launch-card">
+          <div class="academy-launch-badge">5-MARK LESSON ASSESSMENT · 1 MARK PER QUESTION</div>
+          <h4>Ready to test your skills and unlock the next lesson?</h4>
+          <p>You will answer <strong>5 interactive questions</strong> (mixing multiple-choice questions and live chessboard challenges). Each correct answer awards <strong>1 Mark</strong>.</p>
+          <ul class="academy-grading-rules">
+            <li><span class="grade-dot excel"></span><strong>5 / 5 Marks (100%):</strong> Excellent Mastery — Unlocks next lesson</li>
+            <li><span class="grade-dot pass"></span><strong>4 / 5 Marks (80%):</strong> Passed — Unlocks next lesson</li>
+            <li><span class="grade-dot rev"></span><strong>3 / 5 or below (≤ 60%):</strong> Revision Recommended — Unlimited retries</li>
+          </ul>
+          ${attemptHistoryHtml}
+          <button type="button" class="button button-primary academy-start-test-btn" id="academyStartAssessmentBtn">
+            Start 5-Mark Assessment Now <span>→</span>
+          </button>
+        </div>
+      </div>
+    `;
+
+    setAcademyTutorFeedback(
+      'Personal Chess Tutor · Assessment Briefing',
+      'Review the summary points above before starting',
+      'During the 5-mark test, some questions will ask you to play a move or click a square directly on the chessboard on the left!',
+      'neutral'
+    );
+
+    updateAcademyStageFooter(
+      '← Stage 3: Guided Practice',
+      () => switchAcademyStage('practice'),
+      'Start 5-Mark Assessment <span>→</span>',
+      () => startAcademyAssessment()
+    );
+    return;
+  }
+
+  // Case B: Assessment in progress (Questions 1 to 5)
+  if (asm.started && !asm.finished) {
+    const qIndex = Math.max(0, Math.min(questions.length - 1, asm.currentIndex));
+    const question = questions[qIndex];
+    if (!question) return;
+
+    // Load question's board position if it has one, otherwise lesson's initialFen
+    if (!asm.answeredCurrent) {
+      loadAcademyBoardPosition(question.fen || lesson.initialFen, question.highlights || []);
+    }
+
+    setAcademyBanner(
+      `5-Mark Test · Question ${qIndex + 1} of ${questions.length} (1 Mark)`,
+      question.prompt
+    );
+
+    const currentAnswer = asm.answers[qIndex];
+    const progressDots = questions
+      .map((_, idx) => {
+        const ans = asm.answers[idx];
+        let cls = idx === qIndex ? 'current' : '';
+        if (ans) cls += ans.isCorrect ? ' correct' : ' wrong';
+        return `<span class="academy-q-dot ${cls}">Q${idx + 1}</span>`;
+      })
+      .join('');
+
+    let interactionHtml = '';
+    if (question.type === 'mcq') {
+      interactionHtml = `
+        <div class="academy-mcq-options">
+          ${question.options
+            .map((opt, optIdx) => {
+              let btnClass = 'academy-mcq-btn';
+              if (asm.answeredCurrent) {
+                if (optIdx === question.correctIndex) btnClass += ' is-correct';
+                else if (currentAnswer?.selectedIndex === optIdx) btnClass += ' is-wrong';
+              }
+              return `
+                <button type="button" class="${btnClass}" data-mcq-option="${optIdx}" ${asm.answeredCurrent ? 'disabled' : ''}>
+                  <span class="mcq-letter">${String.fromCharCode(65 + optIdx)}</span>
+                  <span class="mcq-text">${escapeHtml(opt)}</span>
+                </button>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+    } else if (question.type === 'board-square') {
+      interactionHtml = `
+        <div class="academy-board-task-callout ${asm.answeredCurrent ? (currentAnswer?.isCorrect ? 'is-correct' : 'is-wrong') : ''}">
+          <strong>🎯 Interactive Board Question (1 Mark)</strong>
+          <p>${
+            asm.answeredCurrent
+              ? currentAnswer?.isCorrect
+                ? `✓ Correct! You identified ${currentAnswer.selectedText.toUpperCase()} (+1 Mark).`
+                : `✗ You clicked ${currentAnswer?.selectedText?.toUpperCase() || 'a different square'} (0 Marks). Correct square: ${question.targetSquares.join(' or ').toUpperCase()}.`
+              : 'Click the correct target square directly on the chessboard on the left to submit your 1-mark answer!'
+          }</p>
+        </div>
+      `;
+    } else if (question.type === 'board-move') {
+      interactionHtml = `
+        <div class="academy-board-task-callout ${asm.answeredCurrent ? (currentAnswer?.isCorrect ? 'is-correct' : 'is-wrong') : ''}">
+          <strong>♟ Interactive Chessboard Move Question (1 Mark)</strong>
+          <p>${
+            asm.answeredCurrent
+              ? currentAnswer?.isCorrect
+                ? `✓ Correct Move Played (${currentAnswer.selectedText})! (+1 Mark)`
+                : `✗ Move ${currentAnswer?.selectedText || ''} was not the solution (0 Marks). Winning move: ${question.acceptedMoves.join(' or ')}.`
+              : 'Play the winning move directly on the chessboard on the left! Click your piece, then click its destination square.'
+          }</p>
+        </div>
+      `;
+    }
+
+    const nextQButtonHtml = asm.answeredCurrent
+      ? `
+        <div class="academy-q-next-row">
+          <button type="button" class="button button-primary" id="academyNextQuestionBtn">
+            ${qIndex < questions.length - 1 ? `Next Question (Q${qIndex + 2} of ${questions.length}) →` : 'Complete & Grade 5-Mark Test →'}
+          </button>
+        </div>
+      `
+      : '';
+
+    stageContent.innerHTML = `
+      <div class="academy-stage-panel">
+        <div class="academy-q-topbar">
+          <span class="academy-stage-eyebrow">Question ${qIndex + 1} of ${questions.length} · Worth 1 Mark</span>
+          <div class="academy-q-dots">${progressDots}</div>
+        </div>
+        <h4 class="academy-q-prompt">${escapeHtml(question.prompt)}</h4>
+        ${interactionHtml}
+        ${nextQButtonHtml}
+      </div>
+    `;
+
+    if (!asm.answeredCurrent) {
+      setAcademyTutorFeedback(
+        `5-Mark Assessment · Question ${qIndex + 1} of 5`,
+        question.type === 'mcq'
+          ? 'Select the best answer from the choices above'
+          : 'Complete this 1-mark challenge directly on the chessboard!',
+        question.type === 'mcq'
+          ? 'Each question is worth 1 mark toward your 5-mark total.'
+          : 'Interact with the chessboard on the left to submit your answer for this question.',
+        'neutral'
+      );
+    }
+
+    updateAcademyStageFooter(
+      '← Cancel Test & View Summary',
+      () => {
+        academyUI.assessment.started = false;
+        academyUI.assessment.finished = false;
+        renderAcademyAssessmentStage(lesson);
+      },
+      asm.answeredCurrent
+        ? qIndex < questions.length - 1
+          ? `Question ${qIndex + 2} <span>→</span>`
+          : 'View Final 5-Mark Results <span>→</span>'
+        : 'Answer Question Above to Continue',
+      () => {
+        if (asm.answeredCurrent) advanceAcademyAssessmentQuestion();
+      }
+    );
+    return;
+  }
+
+  // Case C: Assessment Finished -> Render 5-Mark Results Report, Explanations, Attempt Log & Next Lesson Unlock
+  if (asm.finished && asm.resultReport) {
+    const report = asm.resultReport;
+    const lessonIdx = ALL_ACADEMY_LESSONS.findIndex((l) => l.id === lesson.id);
+    const nextLesson = ALL_ACADEMY_LESSONS[lessonIdx + 1] || null;
+
+    setAcademyBanner(
+      `Assessment Complete · ${report.totalMarks} / ${report.maxMarks} Marks (${report.percentage}%)`,
+      report.gradeLabel
+    );
+
+    const breakdownHtml = asm.answers
+      .map(
+        (ans, idx) => `
+        <div class="academy-breakdown-row ${ans.isCorrect ? 'is-correct' : 'is-wrong'}">
+          <div class="academy-breakdown-header">
+            <span class="breakdown-q-num">Q${idx + 1}</span>
+            <strong>${escapeHtml(ans.prompt)}</strong>
+            <span class="breakdown-mark-pill ${ans.isCorrect ? 'mark-plus' : 'mark-zero'}">
+              ${ans.isCorrect ? '+1 / 1 Mark ✓' : '0 / 1 Mark ✗'}
+            </span>
+          </div>
+          <p class="breakdown-explanation">${escapeHtml(ans.explanation)}</p>
+        </div>
+      `
+      )
+      .join('');
+
+    const rec = academyProgress.completedLessons[lesson.id];
+    const attemptsHtml =
+      rec?.attempts?.length > 0
+        ? rec.attempts
+            .slice(-5)
+            .reverse()
+            .map(
+              (a, idx) =>
+                `<span class="academy-attempt-chip ${a.marks >= 4 ? 'pass' : 'retry'}">Attempt #${
+                  rec.attempts.length - idx
+                }: ${a.marks}/5 (${a.percentage}%)</span>`
+            )
+            .join('')
+        : '';
+
+    stageContent.innerHTML = `
+      <div class="academy-stage-panel">
+        <div class="academy-results-banner status-${escapeHtml(report.status)}">
+          <div class="results-score-circle">
+            <strong>${report.totalMarks}<span>/5</span></strong>
+            <small>${report.percentage}%</small>
+          </div>
+          <div class="results-banner-copy">
+            <span class="section-kicker">5-Mark Assessment Official Result</span>
+            <h4>${escapeHtml(report.gradeLabel)}</h4>
+            <p>${
+              report.passed
+                ? nextLesson
+                  ? `Congratulations! You scored ${report.totalMarks}/5 Marks (${report.percentage}%) and unlocked "${nextLesson.title}"!`
+                  : `Congratulations! You graduated from the final lesson of the Knightfall Chess Academy with ${report.totalMarks}/5 Marks!`
+                : `You scored ${report.totalMarks}/5 Marks (${report.percentage}%). Review the explanations below and retry the assessment to score 4/5 or 5/5 and unlock the next lesson!`
+            }</p>
+          </div>
+        </div>
+
+        <div class="academy-results-actions">
+          <button type="button" class="button button-quiet" id="academyRetryAssessmentBtn">↻ Retry 5-Mark Test</button>
+          <button type="button" class="button button-quiet" id="academyReviewLessonBtn">📖 Review Lesson &amp; Demo</button>
+          ${
+            nextLesson && (report.passed || isAcademyLessonUnlocked(nextLesson.id))
+              ? `<button type="button" class="button button-primary" id="academyContinueNextLessonBtn" data-next-lesson="${nextLesson.id}">Next Lesson: ${escapeHtml(nextLesson.title)} →</button>`
+              : !nextLesson && report.passed
+                ? `<button type="button" class="button button-primary" data-route="play">Play a Real Game in Play Arena ↗</button>`
+                : ''
+          }
+        </div>
+
+        <div class="academy-breakdown-list">
+          <h5>Question-by-Question Breakdown &amp; Tutor Explanations</h5>
+          ${breakdownHtml}
+        </div>
+
+        <div class="academy-attempts-mini">
+          <span class="section-kicker">Lesson Attempt History</span>
+          <div class="academy-attempts-chips">${attemptsHtml}</div>
+        </div>
+      </div>
+    `;
+
+    setAcademyTutorFeedback(
+      `Assessment Graded · ${report.totalMarks}/5 Marks (${report.percentage}%)`,
+      report.gradeLabel,
+      report.passed
+        ? 'Outstanding! Your progress has been saved to your Academy Dashboard and the next lesson is unlocked.'
+        : 'Take a moment to read the question explanations above, then click "Retry 5-Mark Test" whenever you are ready.',
+      report.passed ? 'success' : 'error'
+    );
+
+    updateAcademyStageFooter(
+      '← Retry 5-Mark Test',
+      () => startAcademyAssessment(),
+      nextLesson && (report.passed || isAcademyLessonUnlocked(nextLesson.id))
+        ? `Continue to Lesson ${nextLesson.lessonNumber} <span>→</span>`
+        : 'Back to Curriculum Roadmap <span>→</span>',
+      () => {
+        if (nextLesson && (report.passed || isAcademyLessonUnlocked(nextLesson.id))) {
+          openAcademyLesson(nextLesson.id, 'intro');
+        } else {
+          academyUI.mode = 'dashboard';
+          renderAcademyView();
+        }
+      }
+    );
+  }
+}
+
+function startAcademyAssessment() {
+  const lesson = getAcademyLessonById(academyUI.activeLessonId);
+  academyUI.activeStage = 'assessment';
+  academyUI.assessment = {
+    started: true,
+    finished: false,
+    currentIndex: 0,
+    answeredCurrent: false,
+    answers: [],
+    resultReport: null,
+  };
+  renderAcademyAssessmentStage(lesson);
+}
+
+function recordAssessmentAnswer(isCorrect, selectedText, selectedIndex = null) {
+  const lesson = getAcademyLessonById(academyUI.activeLessonId);
+  const asm = academyUI.assessment;
+  if (!asm.started || asm.finished || asm.answeredCurrent) return;
+
+  const qIndex = asm.currentIndex;
+  const question = lesson.assessment?.[qIndex];
+  if (!question) return;
+
+  asm.answeredCurrent = true;
+  asm.answers[qIndex] = {
+    questionId: question.id,
+    prompt: question.prompt,
+    isCorrect: Boolean(isCorrect),
+    marks: isCorrect ? 1 : 0,
+    selectedText,
+    selectedIndex,
+    explanation: question.explanation,
+  };
+
+  setAcademyTutorFeedback(
+    isCorrect ? `Question ${qIndex + 1} · +1 Mark Earned!` : `Question ${qIndex + 1} · 0 Marks`,
+    isCorrect ? '✓ Correct Answer!' : '✗ Not quite — here is why:',
+    question.explanation,
+    isCorrect ? 'success' : 'error'
+  );
+
+  renderAcademyAssessmentStage(lesson);
+}
+
+async function advanceAcademyAssessmentQuestion() {
+  const lesson = getAcademyLessonById(academyUI.activeLessonId);
+  const asm = academyUI.assessment;
+  const questions = lesson.assessment || [];
+
+  if (asm.currentIndex < questions.length - 1) {
+    asm.currentIndex += 1;
+    asm.answeredCurrent = false;
+    renderAcademyAssessmentStage(lesson);
+    return;
+  }
+
+  // Finalize 5-Mark Assessment & validate with backend API /api/academy/validate-assessment
+  const payload = {
+    lessonId: lesson.id,
+    answers: asm.answers.map((a) => ({
+      questionId: a.questionId,
+      isCorrect: a.isCorrect,
+    })),
+  };
+
+  let serverReport = null;
+  try {
+    const res = await fetch('/api/academy/validate-assessment', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (res.ok) {
+      serverReport = await res.json();
+    }
+  } catch {
+    /* Fallback to deterministic local computation */
+  }
+
+  const totalMarks = asm.answers.reduce((sum, a) => sum + (a.isCorrect ? 1 : 0), 0);
+  const maxMarks = 5;
+  const percentage = Math.round((totalMarks / maxMarks) * 100);
+  const passed = totalMarks >= 4;
+  const status = totalMarks === 5 ? 'excellent' : totalMarks === 4 ? 'passed' : 'revision_recommended';
+  const gradeLabel =
+    totalMarks === 5
+      ? 'Excellent Mastery (5/5)'
+      : totalMarks === 4
+        ? 'Passed (4/5)'
+        : 'Revision Recommended (Retry Available)';
+
+  asm.resultReport = serverReport || {
+    ok: true,
+    lessonId: lesson.id,
+    totalMarks,
+    maxMarks,
+    percentage,
+    passed,
+    status,
+    gradeLabel,
+    evaluatedAt: new Date().toISOString(),
+  };
+  asm.finished = true;
+
+  // Persist to academyProgress
+  const existing = academyProgress.completedLessons[lesson.id] || {
+    bestMarks: 0,
+    passed: false,
+    attempts: [],
+  };
+  existing.bestMarks = Math.max(Number(existing.bestMarks) || 0, asm.resultReport.totalMarks);
+  existing.passed = Boolean(existing.passed || asm.resultReport.passed);
+  existing.attempts = [
+    ...(Array.isArray(existing.attempts) ? existing.attempts : []),
+    {
+      marks: asm.resultReport.totalMarks,
+      percentage: asm.resultReport.percentage,
+      timestamp: asm.resultReport.evaluatedAt,
+    },
+  ];
+  academyProgress.completedLessons[lesson.id] = existing;
+
+  // Unlock next sequential lesson if passed (>= 4/5)
+  const lessonIdx = ALL_ACADEMY_LESSONS.findIndex((l) => l.id === lesson.id);
+  const nextLesson = ALL_ACADEMY_LESSONS[lessonIdx + 1];
+  if (existing.passed && nextLesson && !academyProgress.unlockedLessons.includes(nextLesson.id)) {
+    academyProgress.unlockedLessons.push(nextLesson.id);
+    showToast(`Unlocked ${nextLesson.title}!`);
+  }
+
+  saveAcademyProgress();
+  renderAcademyLessonWorkspace();
+}
+
+/* ----------------------------------------------------------------------------
+   INTERACTIVE CHESSBOARD CLICK HANDLER FOR ACADEMY (INTRO / DEMO / PRACTICE / TEST)
+   ---------------------------------------------------------------------------- */
+function explainPieceMovementForTutor(pieceChar, sqName, legalMovesCount) {
+  const color = colorOf(pieceChar) === 'white' ? 'White' : 'Black';
+  const kind = pieceChar.toLowerCase();
+  const descriptions = {
+    p: `${color} Pawn on ${sqName.toUpperCase()}: Moves forward 1 square (or 2 from its starting rank) and captures 1 square diagonally forward. It currently has ${legalMovesCount} legal move${legalMovesCount === 1 ? '' : 's'}.`,
+    r: `${color} Rook on ${sqName.toUpperCase()}: Moves any number of open squares horizontally along its rank or vertically along its file (worth 5 points). It currently controls ${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'}.`,
+    n: `${color} Knight on ${sqName.toUpperCase()}: Jumps in an "L-shape" (2 squares one way + 1 square perpendicular) and can leap over other pieces (worth 3 points). It currently has ${legalMovesCount} legal jump${legalMovesCount === 1 ? '' : 's'}.`,
+    b: `${color} Bishop on ${sqName.toUpperCase()}: Glides diagonally any number of open squares while staying on its square color (worth 3 points). It currently reaches ${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'}.`,
+    q: `${color} Queen on ${sqName.toUpperCase()}: Combines the Rook and Bishop to move along ranks, files, and diagonals (worth 9 points). She currently commands ${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'}.`,
+    k: `${color} King on ${sqName.toUpperCase()}: Steps 1 square in any direction (and can castle once per game) but can never step onto an attacked square. He currently has ${legalMovesCount} legal step${legalMovesCount === 1 ? '' : 's'}.`,
+  };
+  return descriptions[kind] || `${color} piece on ${sqName.toUpperCase()}`;
+}
+
+function handleAcademyBoardClick(event) {
+  const squareButton = event.target.closest('.square');
+  if (!squareButton) return;
+
+  const row = Number(squareButton.dataset.row);
+  const col = Number(squareButton.dataset.col);
+  const sqObj = { r: row, c: col };
+  const sqName = squareName(sqObj);
+  const bs = academyUI.boardState;
+  const lesson = getAcademyLessonById(academyUI.activeLessonId);
+
+  // 1. Handle 5-Mark Assessment interactive board questions ('board-square' & 'board-move')
+  if (
+    academyUI.activeStage === 'assessment' &&
+    academyUI.assessment.started &&
+    !academyUI.assessment.finished &&
+    !academyUI.assessment.answeredCurrent
+  ) {
+    const question = lesson.assessment?.[academyUI.assessment.currentIndex];
+    if (!question) return;
+
+    if (question.type === 'board-square') {
+      const isCorrect = (question.targetSquares || []).some((t) => t.toLowerCase() === sqName.toLowerCase());
+      bs.feedbackSquares = [{ square: sqName, type: isCorrect ? 'correct' : 'wrong' }];
+      if (isCorrect) {
+        triggerAcademyTacticalFx({
+          items: [
+            {
+              type: 'CAPTURE',
+              square: sqObj,
+              capturedGlyph: '✓',
+              points: 1,
+              label: `+1 Mark · ${sqName.toUpperCase()}`,
+              badgeSquare: sqObj,
+            },
+          ],
+        });
+      }
+      renderAcademyBoard();
+      recordAssessmentAnswer(isCorrect, sqName);
+      return;
+    }
+
+    if (question.type === 'board-move') {
+      const selectedMove = bs.legalMoves.find((m) => m.to.r === row && m.to.c === col);
+      if (selectedMove) {
+        if (selectedMove.promotion) selectedMove.promotionPiece = 'q';
+        const uci = moveToUci(selectedMove);
+        const baseUci = uci.slice(0, 4);
+        const isCorrect = (question.acceptedMoves || []).some(
+          (acc) => acc.toLowerCase() === uci.toLowerCase() || acc.toLowerCase() === baseUci.toLowerCase()
+        );
+
+        const beforeBoard = cloneBoard(bs.board);
+        const next = nextPosition(bs.board, bs.castling, selectedMove);
+        const notation = notationForOnBoard(selectedMove, beforeBoard, bs.castling);
+        const tacticalEvents = analyzeTacticalEvents(
+          selectedMove,
+          beforeBoard,
+          next.board,
+          null,
+          bs.turn,
+          notation,
+          next.captured,
+          next.castling,
+          next.enPassant
+        );
+
+        bs.board = next.board;
+        bs.castling = next.castling;
+        bs.enPassant = next.enPassant;
+        bs.lastMove = { from: selectedMove.from, to: selectedMove.to };
+        bs.selected = null;
+        bs.legalMoves = [];
+        bs.feedbackSquares = [{ square: sqName, type: isCorrect ? 'correct' : 'wrong' }];
+        triggerAcademyTacticalFx(tacticalEvents);
+        renderAcademyBoard();
+        recordAssessmentAnswer(isCorrect, `${notation} (${baseUci})`);
+        return;
+      }
+
+      // Otherwise select a piece of the active turn
+      const clickedPiece = bs.board[row]?.[col];
+      if (clickedPiece && colorOf(clickedPiece) === bs.turn) {
+        bs.selected = sqObj;
+        bs.legalMoves = pseudoMoves(sqObj, bs.board, bs.castling, bs.enPassant).filter((m) =>
+          isLegalOnBoard(m, bs.board, bs.castling)
+        );
+      } else {
+        bs.selected = null;
+        bs.legalMoves = [];
+      }
+      renderAcademyBoard();
+      return;
+    }
+  }
+
+  // 2. Handle Guided Practice Stage ('click-square' & 'move' exercises)
+  if (academyUI.activeStage === 'practice') {
+    const activePractice = lesson.practice?.[academyUI.practiceIndex];
+    if (!activePractice) return;
+
+    if (activePractice.type === 'click-square') {
+      const isCorrect = (activePractice.targetSquares || []).some(
+        (t) => t.toLowerCase() === sqName.toLowerCase()
+      );
+      bs.feedbackSquares = [{ square: sqName, type: isCorrect ? 'correct' : 'wrong' }];
+      if (isCorrect) {
+        academyUI.practiceSolved[academyUI.practiceIndex] = true;
+        triggerAcademyTacticalFx({
+          items: [
+            {
+              type: 'CAPTURE',
+              square: sqObj,
+              capturedGlyph: '★',
+              points: 1,
+              label: `✓ Target: ${sqName.toUpperCase()}`,
+              badgeSquare: sqObj,
+            },
+          ],
+        });
+        renderAcademyPracticeStage(lesson);
+        academyUI.boardState.feedbackSquares = [{ square: sqName, type: 'correct' }];
+        renderAcademyBoard();
+      } else {
+        renderAcademyBoard();
+        const fileLetter = sqName[0].toUpperCase();
+        const rankNum = sqName[1];
+        setAcademyTutorFeedback(
+          `You Clicked ${sqName.toUpperCase()} (File ${fileLetter}, Rank ${rankNum})`,
+          'Not quite that square — let’s check the coordinates!',
+          `${activePractice.errorFeedback} (Remember: files a–h run left-to-right along the bottom, and ranks 1–8 run bottom-to-top.)`,
+          'error'
+        );
+      }
+      return;
+    }
+
+    if (activePractice.type === 'move') {
+      const selectedMove = bs.legalMoves.find((m) => m.to.r === row && m.to.c === col);
+      if (selectedMove) {
+        if (selectedMove.promotion) selectedMove.promotionPiece = 'q';
+        const uci = moveToUci(selectedMove);
+        const baseUci = uci.slice(0, 4);
+        const isTargetMove = (activePractice.acceptedMoves || []).some(
+          (acc) => acc.toLowerCase() === uci.toLowerCase() || acc.toLowerCase() === baseUci.toLowerCase()
+        );
+
+        if (isTargetMove) {
+          const beforeBoard = cloneBoard(bs.board);
+          const next = nextPosition(bs.board, bs.castling, selectedMove);
+          const notation = notationForOnBoard(selectedMove, beforeBoard, bs.castling);
+          const tacticalEvents = analyzeTacticalEvents(
+            selectedMove,
+            beforeBoard,
+            next.board,
+            null,
+            bs.turn,
+            notation,
+            next.captured,
+            next.castling,
+            next.enPassant
+          );
+
+          bs.board = next.board;
+          bs.castling = next.castling;
+          bs.enPassant = next.enPassant;
+          bs.turn = otherColor(bs.turn);
+          bs.lastMove = { from: selectedMove.from, to: selectedMove.to };
+          bs.selected = null;
+          bs.legalMoves = [];
+          bs.feedbackSquares = [{ square: sqName, type: 'correct' }];
+          academyUI.practiceSolved[academyUI.practiceIndex] = true;
+
+          // Update practice card solved state
+          document.querySelector('.academy-practice-card')?.classList.add('is-solved');
+          document
+            .querySelector(`[data-practice-step="${academyUI.practiceIndex}"]`)
+            ?.classList.add('is-solved');
+
+          triggerAcademyTacticalFx(tacticalEvents);
+          renderAcademyBoard();
+          setAcademyTutorFeedback(
+            `✓ Brilliant Move Played: ${notation} (${baseUci})`,
+            'Exercise Solved!',
+            activePractice.successFeedback,
+            'success'
+          );
+
+          // If this exercise has a live Coach AI reply (e.g., Module 6 Guided Mini-Game), play it after 650ms!
+          if (activePractice.aiReply) {
+            clearTimeout(academyUI.aiReplyTimer);
+            academyUI.aiReplyTimer = setTimeout(() => {
+              const replyFrom = nameToSquare(activePractice.aiReply.from);
+              const replyTo = nameToSquare(activePractice.aiReply.to);
+              const aiLegal = allLegalMovesOnBoard(bs.board, bs.turn, bs.castling, bs.enPassant);
+              const aiMove = aiLegal.find(
+                (m) =>
+                  m.from.r === replyFrom.r &&
+                  m.from.c === replyFrom.c &&
+                  m.to.r === replyTo.r &&
+                  m.to.c === replyTo.c
+              );
+              if (aiMove) {
+                const beforeAi = cloneBoard(bs.board);
+                const afterAi = nextPosition(bs.board, bs.castling, aiMove);
+                const aiSan = notationForOnBoard(aiMove, beforeAi, bs.castling);
+                const aiFx = analyzeTacticalEvents(
+                  aiMove,
+                  beforeAi,
+                  afterAi.board,
+                  null,
+                  bs.turn,
+                  aiSan,
+                  afterAi.captured,
+                  afterAi.castling,
+                  afterAi.enPassant
+                );
+                bs.board = afterAi.board;
+                bs.castling = afterAi.castling;
+                bs.enPassant = afterAi.enPassant;
+                bs.turn = otherColor(bs.turn);
+                bs.lastMove = { from: aiMove.from, to: aiMove.to };
+                triggerAcademyTacticalFx(aiFx);
+                renderAcademyBoard();
+                setAcademyTutorFeedback(
+                  `Coach AI Replied: ${aiSan}`,
+                  activePractice.aiReply.note,
+                  activePractice.successFeedback,
+                  'success'
+                );
+              }
+            }, 680);
+          }
+          return;
+        }
+
+        // Student played a legal move, but not the lesson's target solution -> Explain WHY!
+        const beforeBoard = cloneBoard(bs.board);
+        const next = nextPosition(bs.board, bs.castling, selectedMove);
+        const playedSan = notationForOnBoard(selectedMove, beforeBoard, bs.castling);
+        const enemyColor = otherColor(bs.turn);
+        const landsOnAttackedSquare = isSquareAttacked(next.board, selectedMove.to, enemyColor);
+
+        bs.selected = null;
+        bs.legalMoves = [];
+        bs.feedbackSquares = [{ square: sqName, type: 'wrong' }];
+        renderAcademyBoard();
+
+        const extraReason = landsOnAttackedSquare
+          ? ` Also watch out: ${sqName.toUpperCase()} is guarded by an opponent's piece!`
+          : '';
+        setAcademyTutorFeedback(
+          `You Tried ${playedSan} (${baseUci}) — Let’s See Why Another Move Is Stronger`,
+          'That move is legal, but it doesn’t achieve our lesson goal!',
+          `${activePractice.errorFeedback}${extraReason} Try again on the board or click "Ask Tutor for Hint".`,
+          'error'
+        );
+        return;
+      }
+
+      // Clicking a piece to select or clicking an illegal square
+      const clickedPiece = bs.board[row]?.[col];
+      if (clickedPiece && colorOf(clickedPiece) === bs.turn) {
+        bs.selected = sqObj;
+        bs.legalMoves = pseudoMoves(sqObj, bs.board, bs.castling, bs.enPassant).filter((m) =>
+          isLegalOnBoard(m, bs.board, bs.castling)
+        );
+        bs.feedbackSquares = [];
+        renderAcademyBoard();
+        setAcademyTutorFeedback(
+          `Selected ${capitalize(colorOf(clickedPiece))} ${capitalize(pieceName(clickedPiece))} on ${sqName.toUpperCase()}`,
+          `${bs.legalMoves.length} legal destination square${bs.legalMoves.length === 1 ? '' : 's'} highlighted on the board`,
+          'Now click one of the highlighted legal destination squares on the chessboard to complete your move.',
+          'neutral'
+        );
+      } else if (bs.selected) {
+        // Student had a piece selected and clicked a non-legal square -> Explain why that move is illegal!
+        const selectedPiece = bs.board[bs.selected.r]?.[bs.selected.c];
+        const pieceLabel = selectedPiece ? capitalize(pieceName(selectedPiece)) : 'Piece';
+        bs.feedbackSquares = [{ square: sqName, type: 'wrong' }];
+        renderAcademyBoard();
+        setAcademyTutorFeedback(
+          `Illegal Square for ${pieceLabel} (${squareName(bs.selected).toUpperCase()} → ${sqName.toUpperCase()})`,
+          `Why can’t the ${pieceLabel} move to ${sqName.toUpperCase()}?`,
+          `The ${pieceLabel} on ${squareName(bs.selected).toUpperCase()} can only move to its highlighted legal squares (shown with green dots or capture rings) and can never leave your King in check.`,
+          'error'
+        );
+      }
+      return;
+    }
+  }
+
+  // 3. Handle Intro & Demo Stage Interactive Board Exploration
+  const clickedPiece = bs.board[row]?.[col];
+  if (clickedPiece) {
+    const pieceColor = colorOf(clickedPiece);
+    const legalForPiece = pseudoMoves(sqObj, bs.board, bs.castling, bs.enPassant).filter((m) =>
+      isLegalOnBoard(m, bs.board, bs.castling)
+    );
+    bs.selected = sqObj;
+    bs.legalMoves = legalForPiece;
+    renderAcademyBoard();
+    setAcademyTutorFeedback(
+      `Interactive Piece Explorer · ${sqName.toUpperCase()}`,
+      `${capitalize(pieceColor)} ${capitalize(pieceName(clickedPiece))} Selected`,
+      explainPieceMovementForTutor(clickedPiece, sqName, legalForPiece.length),
+      'neutral'
+    );
+  } else {
+    bs.selected = null;
+    bs.legalMoves = [];
+    renderAcademyBoard();
+    const isLight = (row + col) % 2 === 0 ? 'Light Square' : 'Dark Square';
+    setAcademyTutorFeedback(
+      `Square Coordinate Inspector · ${sqName.toUpperCase()}`,
+      `Square ${sqName.toUpperCase()} (File ${sqName[0].toUpperCase()}, Rank ${sqName[1]} · ${isLight})`,
+      'Click any chess piece on the board to inspect all of its legal moves and movement rules.',
+      'neutral'
+    );
+  }
+}
+
+function showAcademyHint() {
+  const lesson = getAcademyLessonById(academyUI.activeLessonId);
+  if (academyUI.activeStage === 'practice') {
+    const activePractice = lesson.practice?.[academyUI.practiceIndex];
+    if (activePractice) {
+      setAcademyTutorFeedback(
+        '💡 Personal Chess Tutor Hint',
+        'Here is a clue to guide you without spoiling the move:',
+        activePractice.hint,
+        'hint'
+      );
+      return;
+    }
+  }
+  if (
+    academyUI.activeStage === 'assessment' &&
+    academyUI.assessment.started &&
+    !academyUI.assessment.finished
+  ) {
+    setAcademyTutorFeedback(
+      '💡 Assessment Guidance',
+      'Apply the C-C-T Checklist (Checks, Captures, Threats)',
+      'During the 5-mark mastery test, look closely at undefended pieces, checks against the enemy King, and the key rules from this lesson!',
+      'hint'
+    );
+    return;
+  }
+  setAcademyTutorFeedback(
+    '💡 Personal Chess Tutor Tip',
+    lesson.title,
+    lesson.summary?.[0] || 'Click any piece on the chessboard to see its legal squares highlighted!',
+    'hint'
+  );
+}
+
+// Academy DOM Event Listeners
+academyBoardEl?.addEventListener('click', handleAcademyBoardClick);
+
+document.querySelector('#academyStartRecommendedBtn')?.addEventListener('click', () => {
+  const rec = getRecommendedAcademyLesson();
+  openAcademyLesson(rec.id, 'intro');
+});
+
+document.querySelector('#academyToggleDashboardBtn')?.addEventListener('click', () => {
+  academyUI.mode = academyUI.mode === 'lesson' ? 'dashboard' : 'lesson';
+  renderAcademyView();
+});
+
+document.querySelector('#academyBackToRoadmapBtn')?.addEventListener('click', () => {
+  academyUI.mode = 'dashboard';
+  renderAcademyView();
+});
+
+document.querySelector('#academyModuleFilters')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-module-filter]');
+  if (!btn) return;
+  academyUI.moduleFilter = btn.dataset.moduleFilter;
+  renderAcademyDashboard();
+});
+
+document.querySelector('#academyStageStepper')?.addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-academy-stage]');
+  if (!tab) return;
+  switchAcademyStage(tab.dataset.academyStage);
+});
+
+document.querySelector('#academyResetBoardBtn')?.addEventListener('click', () => {
+  renderAcademyLessonWorkspace();
+  showToast('Lesson board position reset.');
+});
+
+document.querySelector('#academyAnimateDemoBtn')?.addEventListener('click', () => {
+  animateCurrentDemoSequence();
+});
+
+document.querySelector('#academyHintBtn')?.addEventListener('click', () => {
+  showAcademyHint();
+});
+
+document.querySelector('#academyFlipBoardBtn')?.addEventListener('click', () => {
+  academyUI.flipped = !academyUI.flipped;
+  renderAcademyBoard();
+});
+
+// Delegated click handlers inside #academyView
+document.querySelector('#academyView')?.addEventListener('click', (event) => {
+  const openLessonBtn = event.target.closest('[data-open-lesson]');
+  if (openLessonBtn) {
+    openAcademyLesson(openLessonBtn.dataset.openLesson, 'intro');
+    return;
+  }
+
+  const openTestBtn = event.target.closest('[data-open-lesson-test]');
+  if (openTestBtn) {
+    openAcademyLesson(openTestBtn.dataset.openLessonTest, 'assessment');
+    startAcademyAssessment();
+    return;
+  }
+
+  const demoStepBtn = event.target.closest('[data-demo-step]');
+  if (demoStepBtn) {
+    academyUI.demoIndex = Number(demoStepBtn.dataset.demoStep);
+    renderAcademyDemoStage(getAcademyLessonById(academyUI.activeLessonId));
+    return;
+  }
+
+  const practiceStepBtn = event.target.closest('[data-practice-step]');
+  if (practiceStepBtn) {
+    academyUI.practiceIndex = Number(practiceStepBtn.dataset.practiceStep);
+    renderAcademyPracticeStage(getAcademyLessonById(academyUI.activeLessonId));
+    return;
+  }
+
+  if (event.target.closest('#academyInlineReplayDemoBtn')) {
+    animateCurrentDemoSequence();
+    return;
+  }
+
+  if (event.target.closest('#academyNextDemoStepBtn')) {
+    academyUI.demoIndex += 1;
+    renderAcademyDemoStage(getAcademyLessonById(academyUI.activeLessonId));
+    return;
+  }
+
+  if (event.target.closest('#academyGoPracticeFromDemoBtn')) {
+    switchAcademyStage('practice');
+    return;
+  }
+
+  if (event.target.closest('#academyInlineHintBtn')) {
+    showAcademyHint();
+    return;
+  }
+
+  if (event.target.closest('#academyInlineResetPracticeBtn')) {
+    renderAcademyPracticeStage(getAcademyLessonById(academyUI.activeLessonId));
+    return;
+  }
+
+  if (event.target.closest('#academyNextPracticeStepBtn')) {
+    academyUI.practiceIndex += 1;
+    renderAcademyPracticeStage(getAcademyLessonById(academyUI.activeLessonId));
+    return;
+  }
+
+  if (event.target.closest('#academyGoAssessmentFromPracticeBtn')) {
+    switchAcademyStage('assessment');
+    return;
+  }
+
+  if (event.target.closest('#academyStartAssessmentBtn')) {
+    startAcademyAssessment();
+    return;
+  }
+
+  const mcqBtn = event.target.closest('[data-mcq-option]');
+  if (mcqBtn) {
+    const lesson = getAcademyLessonById(academyUI.activeLessonId);
+    const question = lesson.assessment?.[academyUI.assessment.currentIndex];
+    if (!question) return;
+    const chosenIdx = Number(mcqBtn.dataset.mcqOption);
+    const isCorrect = chosenIdx === question.correctIndex;
+    recordAssessmentAnswer(isCorrect, question.options[chosenIdx] || '', chosenIdx);
+    return;
+  }
+
+  if (event.target.closest('#academyNextQuestionBtn')) {
+    advanceAcademyAssessmentQuestion();
+    return;
+  }
+
+  if (event.target.closest('#academyRetryAssessmentBtn')) {
+    startAcademyAssessment();
+    return;
+  }
+
+  if (event.target.closest('#academyReviewLessonBtn')) {
+    switchAcademyStage('intro');
+    return;
+  }
+
+  const nextLessonBtn = event.target.closest('#academyContinueNextLessonBtn');
+  if (nextLessonBtn && nextLessonBtn.dataset.nextLesson) {
+    openAcademyLesson(nextLessonBtn.dataset.nextLesson, 'intro');
+  }
+});
+
 applyTheme(savedTheme());
 applyBoardTheme(savedBoardTheme());
 setupHeroKnight3D();
 resetGame({ mode: 'local', flipped: false });
 renderMatchHistoryDashboard();
 populateAnalysisMatchSelect();
+renderAcademyDashboard();
 switchView(resolveInitialRoute(), false);
 initFirebaseServices();
 initializeStockfish().catch(() => {

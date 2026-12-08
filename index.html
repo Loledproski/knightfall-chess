@@ -37,6 +37,7 @@
         <a href="/" class="nav-link active" data-route="home">Home &amp; History</a>
         <a href="/play" class="nav-link" data-route="play">Play Arena</a>
         <a href="/analysis" class="nav-link" data-route="analysis">Analysis Studio</a>
+        <a href="/academy" class="nav-link" data-route="academy">Chess Academy</a>
       </nav>
       <div class="header-actions">
         <button id="googleAuthButton" class="auth-button" type="button" aria-label="Sign in with Google">
@@ -61,10 +62,11 @@
             <div class="hero-content">
               <div class="eyebrow">Chess with clarity · 3D interactive studio</div>
               <h1>Play the move.<br /><em>Know the story.</em></h1>
-              <p class="hero-copy">A focused chess platform with dedicated workspaces for live play and deep Stockfish syntax analysis—plus cloud-synced match history separated by AI rivals and online opponents.</p>
+              <p class="hero-copy">A focused chess platform with dedicated workspaces for live play, interactive Chess Academy lessons, and deep Stockfish syntax analysis—plus cloud-synced match history separated by AI rivals and online opponents.</p>
               <div class="hero-actions">
                 <button id="heroPlayAIButton" class="button button-primary" type="button">Play the AI <span>→</span></button>
                 <button id="heroPlayButton" class="button button-secondary" type="button">Online match <span>↗</span></button>
+                <button class="button button-secondary" type="button" data-route="academy">Chess Academy <span>→</span></button>
                 <button id="howItWorksButton" class="button button-quiet" type="button">Open Analysis Studio <span>→</span></button>
               </div>
               <div class="hero-footnote">Dedicated Play &amp; Analysis workspaces · Mobile-friendly 2D board · Real Stockfish 18 engine</div>
@@ -181,7 +183,10 @@
         <section class="play-section" id="play" aria-label="Chess game">
           <div class="view-topbar">
             <button type="button" class="back-link" data-route="home">← Back to Home &amp; Match History</button>
-            <button type="button" class="view-switch-btn" data-route="analysis">Switch to Analysis Studio <span>↗</span></button>
+            <div class="academy-topbar-switches">
+              <button type="button" class="view-switch-btn" data-route="analysis">Switch to Analysis Studio <span>↗</span></button>
+              <button type="button" class="view-switch-btn" data-route="academy">Knightfall Chess Academy <span>↗</span></button>
+            </div>
           </div>
 
           <div class="play-heading">
@@ -370,7 +375,10 @@
         <section class="analysis-studio-section" id="review" aria-label="Dedicated Analysis Studio">
           <div class="view-topbar">
             <button type="button" class="back-link" data-route="home">← Back to Home &amp; Match History</button>
-            <button type="button" class="view-switch-btn" data-route="play">Return to Play Arena <span>→</span></button>
+            <div class="academy-topbar-switches">
+              <button type="button" class="view-switch-btn" data-route="play">Return to Play Arena <span>→</span></button>
+              <button type="button" class="view-switch-btn" data-route="academy">Knightfall Chess Academy <span>↗</span></button>
+            </div>
           </div>
 
           <div class="analysis-studio-header">
@@ -488,6 +496,168 @@
               <div id="reviewSummary" class="review-summary is-hidden">
                 <span class="summary-label">Coach takeaway</span>
                 <p id="summaryText"></p>
+              </div>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <!-- =====================================================================
+           VIEW 4: KNIGHTFALL CHESS ACADEMY (INTERACTIVE TUTOR + 5-MARK TESTS)
+           ===================================================================== -->
+      <div id="academyView" class="app-view is-hidden" data-view-panel="academy">
+        <section class="academy-section" id="academy" aria-label="Knightfall Chess Academy">
+          <div class="view-topbar">
+            <button type="button" class="back-link" data-route="home">← Back to Home &amp; Match History</button>
+            <div class="academy-topbar-switches">
+              <button type="button" class="view-switch-btn" id="academyToggleDashboardBtn">Learning Roadmap &amp; Progress</button>
+              <button type="button" class="view-switch-btn" data-route="play">Go to Play Arena <span>↗</span></button>
+            </div>
+          </div>
+
+          <!-- Academy Welcome & Progress Tracking Dashboard -->
+          <div id="academyDashboardSection" class="academy-dashboard-wrap">
+            <div class="academy-hero-banner">
+              <div class="academy-hero-copy">
+                <p class="section-kicker">Knightfall Chess Academy · Interactive Personal Chess Tutor</p>
+                <h2>From zero knowledge to confident chess player.</h2>
+                <p class="academy-lead">Learn every piece, special rule, tactical pattern, and checkmate strategy directly on an interactive chessboard—with live tutor feedback and a 5-mark mastery test after every lesson.</p>
+              </div>
+              <div class="academy-recommended-card" id="academyRecommendedCard">
+                <span class="section-kicker">Recommended next step</span>
+                <strong id="academyNextLessonTitle">Module 1 · Lesson 1: The Chessboard, Files &amp; Ranks</strong>
+                <p id="academyNextLessonDesc">Start your journey at square one—no prior chess knowledge needed.</p>
+                <button type="button" class="button button-primary" id="academyStartRecommendedBtn">Start interactive lesson <span>→</span></button>
+              </div>
+            </div>
+
+            <!-- Dedicated Progress Tracking Statistics Grid -->
+            <div class="academy-stats-grid" aria-label="Learning progress statistics">
+              <div class="academy-stat-card">
+                <span class="academy-stat-label">Lessons Completed</span>
+                <strong class="academy-stat-value" id="academyStatCompleted">0 / 18</strong>
+                <div class="academy-progress-bar"><span id="academyOverallProgressFill" style="width: 0%"></span></div>
+                <small id="academyStatModuleName">Current: Module 1 · Introduction to Chess</small>
+              </div>
+              <div class="academy-stat-card">
+                <span class="academy-stat-label">Overall Assessment Score</span>
+                <strong class="academy-stat-value" id="academyStatTotalMarks">0 / 90 Marks</strong>
+                <small id="academyStatAvgMarks">Average score: — / 5.0 (0%)</small>
+              </div>
+              <div class="academy-stat-card">
+                <span class="academy-stat-label">Learning Streak &amp; Status</span>
+                <strong class="academy-stat-value" id="academyStatStreak">1 Day Streak</strong>
+                <small id="academyStatUnlockedCount">1 lesson unlocked · Pass with 4/5+ to advance</small>
+              </div>
+              <div class="academy-stat-card">
+                <span class="academy-stat-label">Weak Topics &amp; Revision Radar</span>
+                <strong class="academy-stat-value" id="academyStatWeakHeadline">All Clear</strong>
+                <small id="academyStatWeakList">Complete 5-mark lesson tests to spot topics needing revision.</small>
+              </div>
+            </div>
+
+            <!-- Module Roadmap Filter & 6 Progressive Module Cards -->
+            <div class="academy-roadmap-header">
+              <div>
+                <span class="section-kicker">6 Progressive Learning Modules · 18 Interactive Lessons</span>
+                <h3>Interactive Curriculum Roadmap</h3>
+              </div>
+              <div class="academy-module-filters" id="academyModuleFilters" role="group" aria-label="Filter modules">
+                <button type="button" class="active" data-module-filter="all">All 6 Modules</button>
+                <button type="button" data-module-filter="m1">1. Intro</button>
+                <button type="button" data-module-filter="m2">2. Pieces</button>
+                <button type="button" data-module-filter="m3">3. Special Rules</button>
+                <button type="button" data-module-filter="m4">4. Tactics</button>
+                <button type="button" data-module-filter="m5">5. Strategy</button>
+                <button type="button" data-module-filter="m6">6. Practice</button>
+              </div>
+            </div>
+
+            <div id="academyModulesContainer" class="academy-modules-grid"></div>
+          </div>
+
+          <!-- Interactive Lesson & 5-Mark Assessment Studio -->
+          <div id="academyLessonWorkspace" class="academy-lesson-workspace is-hidden">
+            <div class="academy-lesson-topbar">
+              <div class="academy-lesson-title-area">
+                <button type="button" class="academy-back-roadmap-btn" id="academyBackToRoadmapBtn">← All Modules &amp; Roadmap</button>
+                <span class="section-kicker" id="academyActiveModuleKicker">Module 1 · Introduction to Chess</span>
+                <h3 id="academyActiveLessonTitle">Lesson 1: The Chessboard, Files, Ranks &amp; Squares</h3>
+              </div>
+
+              <!-- 4-Stage Interactive Lesson Stepper -->
+              <div class="academy-stage-stepper" id="academyStageStepper" role="tablist" aria-label="Lesson stages">
+                <button type="button" class="academy-stage-tab active" data-academy-stage="intro">
+                  <span class="stage-num">1</span>
+                  <span>Introduction</span>
+                </button>
+                <button type="button" class="academy-stage-tab" data-academy-stage="demo">
+                  <span class="stage-num">2</span>
+                  <span>Demonstration</span>
+                </button>
+                <button type="button" class="academy-stage-tab" data-academy-stage="practice">
+                  <span class="stage-num">3</span>
+                  <span>Guided Practice</span>
+                </button>
+                <button type="button" class="academy-stage-tab" data-academy-stage="assessment">
+                  <span class="stage-num">4</span>
+                  <span>Summary &amp; 5-Mark Test</span>
+                </button>
+              </div>
+            </div>
+
+            <div class="academy-studio-grid">
+              <!-- Left Column: Interactive Teaching Chessboard -->
+              <div class="academy-board-card">
+                <div class="academy-board-banner" id="academyBoardBanner">
+                  <span class="academy-banner-badge" id="academyBoardModeTag">Interactive Board</span>
+                  <strong id="academyBoardPromptText">Explore the 64 squares, files (a–h), and ranks (1–8).</strong>
+                </div>
+
+                <div class="play-board-stage">
+                  <div class="board-shell">
+                    <div class="board-grid-stage">
+                      <div id="academyBoard" class="board academy-board" role="grid" aria-label="Academy interactive chessboard"></div>
+                      <div id="academyTacticalFxLayer" class="tactical-fx-layer" aria-hidden="true"></div>
+                    </div>
+                  </div>
+                </div>
+
+                <div class="academy-board-controls">
+                  <button type="button" class="academy-ctrl-btn" id="academyResetBoardBtn">↻ Reset Position</button>
+                  <button type="button" class="academy-ctrl-btn" id="academyAnimateDemoBtn">▶ Replay Demo on Board</button>
+                  <button type="button" class="academy-ctrl-btn" id="academyHintBtn">💡 Ask Tutor for Hint</button>
+                  <button type="button" class="academy-ctrl-btn" id="academyFlipBoardBtn">⇅ Flip View</button>
+                </div>
+              </div>
+
+              <!-- Right Column: Personal Chess Tutor, Guided Exercises & 5-Mark Test -->
+              <div class="academy-tutor-card">
+                <!-- Coach Persona Header -->
+                <div class="academy-coach-header">
+                  <div class="academy-coach-avatar" aria-hidden="true">♞</div>
+                  <div>
+                    <span class="section-kicker">Personal Chess Tutor</span>
+                    <strong id="academyCoachHeadline">Knightfall Grandmaster Coach</strong>
+                  </div>
+                  <span class="academy-lesson-score-pill" id="academyCurrentLessonBestBadge">Not tested yet</span>
+                </div>
+
+                <!-- Dynamic Stage Content Container -->
+                <div id="academyStageContent" class="academy-stage-content"></div>
+
+                <!-- Real-Time Interactive Tutor Feedback Box -->
+                <div id="academyTutorFeedbackBox" class="academy-tutor-feedback">
+                  <span class="tutor-feedback-kicker" id="academyTutorFeedbackKicker">Tutor Guidance</span>
+                  <strong id="academyTutorFeedbackTitle">Welcome to this interactive lesson!</strong>
+                  <p id="academyTutorFeedbackBody">Follow the steps above and interact directly with the chessboard on the left.</p>
+                </div>
+
+                <!-- Stage Navigation Footer -->
+                <div class="academy-stage-footer">
+                  <button type="button" class="button button-quiet" id="academyPrevStageBtn">← Previous Step</button>
+                  <button type="button" class="button button-primary" id="academyNextStageBtn">Next: Board Demonstration <span>→</span></button>
+                </div>
               </div>
             </div>
           </div>

@@ -17,10 +17,53 @@ const mimeTypes = {
   '.wasm': 'application/wasm',
 };
 
-const SPA_ROUTES = new Set(['/', '/home', '/play', '/analysis']);
+const SPA_ROUTES = new Set(['/', '/home', '/play', '/analysis', '/academy']);
 
 const server = http.createServer((request, response) => {
   const rawPath = request.url.split('?')[0];
+
+  if (request.method === 'POST' && rawPath === '/api/academy/validate-assessment') {
+    let body = '';
+    request.on('data', (chunk) => {
+      body += chunk;
+      if (body.length > 65536) request.destroy();
+    });
+    request.on('end', () => {
+      try {
+        const payload = JSON.parse(body || '{}');
+        const results = Array.isArray(payload.answers) ? payload.answers : [];
+        const maxMarks = 5;
+        const totalMarks = Math.max(0, Math.min(maxMarks, results.filter((r) => Boolean(r && (r.isCorrect || r.correct))).length));
+        const percentage = Math.round((totalMarks / maxMarks) * 100);
+        const passed = totalMarks >= 4;
+        const status = totalMarks === 5 ? 'excellent' : totalMarks === 4 ? 'passed' : 'revision_recommended';
+        const gradeLabel =
+          totalMarks === 5
+            ? 'Excellent Mastery (5/5)'
+            : totalMarks === 4
+              ? 'Passed (4/5)'
+              : 'Revision Recommended (Retry Available)';
+        response.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({
+          ok: true,
+          lessonId: String(payload.lessonId || ''),
+          totalMarks,
+          obtainedMarks: totalMarks,
+          maxMarks,
+          percentage,
+          passed,
+          status,
+          gradeLabel,
+          evaluatedAt: new Date().toISOString(),
+        }));
+      } catch {
+        response.writeHead(400, { 'Content-Type': 'application/json; charset=utf-8' });
+        response.end(JSON.stringify({ error: 'Invalid assessment payload' }));
+      }
+    });
+    return;
+  }
+
   const safePath = SPA_ROUTES.has(rawPath) ? '/index.html' : rawPath;
   const filename = path.join(__dirname, safePath);
 
