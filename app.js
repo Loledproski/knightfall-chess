@@ -227,6 +227,165 @@ async function handleGoogleAuthClick() {
   }
 }
 
+const DEFAULT_PAWN_AVATAR = '/assets/aistudio/image_5c1d42c3.png';
+const CUSTOM_PROFILE_PIC_KEY = 'knightfall_custom_profile_pic_v1';
+const ONLINE_PLAYER_ID_KEY = 'knightfall_online_player_id_v1';
+
+function getOnlinePlayerId() {
+  try {
+    let id = localStorage.getItem(ONLINE_PLAYER_ID_KEY);
+    if (!id) {
+      id = `kf_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(ONLINE_PLAYER_ID_KEY, id);
+    }
+    return id;
+  } catch {
+    return `kf_session_${Math.random().toString(36).slice(2, 10)}`;
+  }
+}
+
+function getCustomProfilePic() {
+  try {
+    if (currentUser?.uid) {
+      const userPic = localStorage.getItem(`${CUSTOM_PROFILE_PIC_KEY}_${currentUser.uid}`);
+      if (userPic) return userPic;
+    }
+    return localStorage.getItem(CUSTOM_PROFILE_PIC_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+function setCustomProfilePic(dataUrl) {
+  try {
+    if (currentUser?.uid) {
+      localStorage.setItem(`${CUSTOM_PROFILE_PIC_KEY}_${currentUser.uid}`, dataUrl);
+    }
+    localStorage.setItem(CUSTOM_PROFILE_PIC_KEY, dataUrl);
+  } catch {
+    /* ignore storage quota errors */
+  }
+}
+
+function compressBase64AvatarIfNeeded(dataUrl) {
+  if (!dataUrl || typeof dataUrl !== 'string' || !dataUrl.startsWith('data:image/') || dataUrl.length <= 14000) {
+    return;
+  }
+  const img = new Image();
+  img.onload = () => {
+    const size = 112;
+    const canvas = document.createElement('canvas');
+    canvas.width = size;
+    canvas.height = size;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    const minSide = Math.min(img.width, img.height);
+    const sx = (img.width - minSide) / 2;
+    const sy = (img.height - minSide) / 2;
+    ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+    const compressed = canvas.toDataURL('image/jpeg', 0.8);
+    if (compressed && compressed.length < dataUrl.length) {
+      setCustomProfilePic(compressed);
+      renderAuthUI();
+      updatePlayArenaAvatars();
+    }
+  };
+  img.src = dataUrl;
+}
+
+function getLocalPlayerProfile() {
+  const displayName =
+    currentUser?.displayName ||
+    currentUser?.email?.split('@')[0] ||
+    'Online opponent';
+  const rawAvatar = getCustomProfilePic() || '';
+  if (rawAvatar.length > 14000) {
+    compressBase64AvatarIfNeeded(rawAvatar);
+  }
+  return {
+    name: displayName,
+    avatar: rawAvatar.length <= 200000 ? rawAvatar : '',
+  };
+}
+
+function updatePlayArenaAvatars() {
+  const customPic = getCustomProfilePic();
+  const userAvatarSrc = customPic || DEFAULT_PAWN_AVATAR;
+  const isOnlineMatched = Boolean(state && state.mode === 'online' && state.onlineMatched);
+  const opponentAvatarSrc =
+    isOnlineMatched && state.onlineOpponentAvatar
+      ? state.onlineOpponentAvatar
+      : DEFAULT_PAWN_AVATAR;
+
+  const topAvatar = document.querySelector('#topPlayerAvatar');
+  const bottomAvatar = document.querySelector('#bottomPlayerAvatar');
+
+  if (topAvatar) {
+    let topImg = topAvatar.querySelector('img');
+    if (!topImg) {
+      topAvatar.innerHTML = `<img id="topPlayerAvatarImg" class="avatar-img" src="${opponentAvatarSrc}" alt="Opponent avatar" />`;
+    } else if (topImg.getAttribute('src') !== opponentAvatarSrc) {
+      topImg.setAttribute('src', opponentAvatarSrc);
+    }
+  }
+
+  if (bottomAvatar) {
+    let bottomImg = bottomAvatar.querySelector('img');
+    if (!bottomImg) {
+      bottomAvatar.innerHTML = `<img id="bottomPlayerAvatarImg" class="avatar-img" src="${userAvatarSrc}" alt="Your avatar" />`;
+    } else if (bottomImg.getAttribute('src') !== userAvatarSrc) {
+      bottomImg.setAttribute('src', userAvatarSrc);
+    }
+  }
+}
+
+function handleProfilePicFileSelection(file) {
+  if (!file || !file.type.startsWith('image/')) {
+    showToast('Please select a valid image file (PNG, JPG, WebP).');
+    return;
+  }
+  const reader = new FileReader();
+  reader.onload = () => {
+    const img = new Image();
+    img.onload = () => {
+      const size = 112;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        const minSide = Math.min(img.width, img.height);
+        const sx = (img.width - minSide) / 2;
+        const sy = (img.height - minSide) / 2;
+        ctx.drawImage(img, sx, sy, minSide, minSide, 0, 0, size, size);
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.8);
+        setCustomProfilePic(dataUrl);
+      } else if (typeof reader.result === 'string') {
+        setCustomProfilePic(reader.result);
+      }
+      renderAuthUI();
+      updatePlayArenaAvatars();
+      if (socket?.readyState === WebSocket.OPEN) {
+        socket.send(
+          JSON.stringify({
+            type: 'updateProfile',
+            roomId: state?.onlineRoomId || null,
+            profile: getLocalPlayerProfile(),
+          })
+        );
+      }
+      showToast('Profile picture updated!');
+    };
+    img.onerror = () => {
+      showToast('Could not load that image file.');
+    };
+    if (typeof reader.result === 'string') {
+      img.src = reader.result;
+    }
+  };
+  reader.readAsDataURL(file);
+}
+
 function renderAuthUI() {
   const authBtn = document.querySelector('#googleAuthButton');
   const authIcon = document.querySelector('#googleAuthIcon');
@@ -234,16 +393,17 @@ function renderAuthUI() {
   const historySignInBtn = document.querySelector('#historyGoogleSignInBtn');
   const syncStatus = document.querySelector('#historySyncStatus');
   const bottomPlayerName = document.querySelector('#bottomPlayerName');
+  const customPic = getCustomProfilePic();
+  const activeAvatarSrc = customPic || DEFAULT_PAWN_AVATAR;
+
+  if (authIcon) {
+    authIcon.innerHTML = `<img id="headerAvatarImg" class="avatar-img" src="${activeAvatarSrc}" alt="Profile avatar" />`;
+  }
 
   if (currentUser) {
     const displayName = currentUser.displayName || currentUser.email?.split('@')[0] || 'Player';
     authLabel.textContent = `${displayName} · Sign out`;
-    authBtn.setAttribute('aria-label', `Signed in as ${displayName}. Click to sign out`);
-    if (currentUser.photoURL) {
-      authIcon.innerHTML = `<img src="${currentUser.photoURL}" alt="" referrerpolicy="no-referrer" />`;
-    } else {
-      authIcon.textContent = displayName.charAt(0).toUpperCase();
-    }
+    authBtn.setAttribute('aria-label', `Signed in as ${displayName}. Click name to sign out, or click avatar logo to change profile picture`);
     if (historySignInBtn) historySignInBtn.classList.add('is-hidden');
     if (syncStatus) {
       syncStatus.textContent = `Signed in as ${currentUser.email || displayName} — your AI opponent and online match history is automatically saved to your Google cloud archive.`;
@@ -251,23 +411,34 @@ function renderAuthUI() {
     if (bottomPlayerName) bottomPlayerName.textContent = displayName;
   } else {
     authLabel.textContent = 'Sign in with Google';
-    authBtn.setAttribute('aria-label', 'Sign in with Google');
-    authIcon.textContent = 'G';
+    authBtn.setAttribute('aria-label', 'Sign in with Google (or click avatar logo to change profile picture)');
     if (historySignInBtn) historySignInBtn.classList.remove('is-hidden');
     if (syncStatus) {
       syncStatus.textContent = 'Guest session active — matches are saved locally and will automatically sync when you sign in with Google.';
     }
     if (bottomPlayerName) bottomPlayerName.textContent = 'You';
   }
+
+  updatePlayArenaAvatars();
 }
 
 /* ============================================================================
    MATCH HISTORY STORAGE, FIRESTORE SYNC & SERIALIZATION
    ============================================================================ */
+const MAX_SAVED_ANALYSIS_GAMES = 3;
+
+function isNonLocalMatchRecord(record) {
+  return Boolean(record && record.category !== 'local' && record.opponentName !== 'Local Pass & Play');
+}
+
 function loadLocalMatchHistory() {
   try {
     const raw = JSON.parse(localStorage.getItem(HISTORY_STORAGE_KEY) || '[]');
-    return Array.isArray(raw) ? raw : [];
+    if (!Array.isArray(raw)) return [];
+    return raw
+      .filter(isNonLocalMatchRecord)
+      .sort((a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0))
+      .slice(0, MAX_SAVED_ANALYSIS_GAMES);
   } catch {
     return [];
   }
@@ -275,7 +446,11 @@ function loadLocalMatchHistory() {
 
 function saveLocalMatchHistory() {
   try {
-    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(matchHistory.slice(0, 60)));
+    matchHistory = matchHistory
+      .filter(isNonLocalMatchRecord)
+      .sort((a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0))
+      .slice(0, MAX_SAVED_ANALYSIS_GAMES);
+    localStorage.setItem(HISTORY_STORAGE_KEY, JSON.stringify(matchHistory));
   } catch {
     /* Storage full or private mode */
   }
@@ -392,16 +567,14 @@ function reconstructSessionFromRecord(record) {
 }
 
 async function saveCompletedMatchToHistory() {
-  if (!state || !state.history.length || state.matchSaved) return;
+  if (!state || !state.history.length || state.matchSaved || state.mode === 'local') return;
   state.matchSaved = true;
   const playerColor = humanColor();
-  const category = state.mode === 'computer' ? 'ai' : state.mode === 'online' ? 'online' : 'local';
+  const category = state.mode === 'computer' ? 'ai' : 'online';
   const difficulty = getDifficulty(state.aiDifficulty);
   const opponentName = category === 'ai'
     ? difficulty.name
-    : category === 'online'
-      ? 'Online Opponent'
-      : 'Local Pass & Play';
+    : state.onlineOpponentName || 'Online Opponent';
   const opponentElo = category === 'ai' ? `${difficulty.elo} Elo` : getTimeControl(state.timeControl).label;
   const outcome = state.winner === null ? 'draw' : state.winner === playerColor ? 'win' : 'loss';
   const finalFen = boardToFen(state.board, state.turn, state.castling, state.enPassant);
@@ -426,7 +599,11 @@ async function saveCompletedMatchToHistory() {
   };
 
   state.lastSavedMatchId = matchId;
-  matchHistory.unshift(record);
+  const allSorted = [record, ...matchHistory.filter(isNonLocalMatchRecord)].sort(
+    (a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0)
+  );
+  const removedOld = allSorted.slice(MAX_SAVED_ANALYSIS_GAMES);
+  matchHistory = allSorted.slice(0, MAX_SAVED_ANALYSIS_GAMES);
   saveLocalMatchHistory();
   renderMatchHistoryDashboard();
   populateAnalysisMatchSelect();
@@ -441,14 +618,24 @@ async function saveCompletedMatchToHistory() {
     } catch (error) {
       handleFirestoreError(error, OperationType.CREATE, path);
     }
+
+    for (const oldRec of removedOld) {
+      if (!oldRec?.id) continue;
+      const oldPath = `users/${currentUser.uid}/matches/${oldRec.id}`;
+      try {
+        await deleteDoc(doc(db, 'users', currentUser.uid, 'matches', oldRec.id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, oldPath);
+      }
+    }
   }
 }
 
 async function syncGuestMatchesToCloud() {
   if (!currentUser || !db || !currentUser.emailVerified) return;
   const localRecords = loadLocalMatchHistory();
-  const unsynced = localRecords.filter((item) => !item.synced);
-  for (const record of unsynced.slice(0, 15)) {
+  const unsynced = localRecords.filter((item) => !item.synced && isNonLocalMatchRecord(item));
+  for (const record of unsynced.slice(0, MAX_SAVED_ANALYSIS_GAMES)) {
     const path = `users/${currentUser.uid}/matches/${record.id}`;
     try {
       const payload = sanitizeMatchRecordForFirestore(record, currentUser.uid);
@@ -470,23 +657,40 @@ async function fetchCloudMatches() {
       collection(db, path),
       where('userId', '==', currentUser.uid),
       orderBy('playedAtMs', 'desc'),
-      limit(50),
+      limit(25),
     );
     const snapshot = await getDocs(q);
     const cloudRecords = [];
     snapshot.forEach((docSnap) => {
-      cloudRecords.push({ ...docSnap.data(), id: docSnap.id, synced: true });
+      const rec = { ...docSnap.data(), id: docSnap.id, synced: true };
+      if (isNonLocalMatchRecord(rec)) {
+        cloudRecords.push(rec);
+      }
     });
 
     const byId = new Map();
     cloudRecords.forEach((rec) => byId.set(rec.id, rec));
     loadLocalMatchHistory().forEach((rec) => {
-      if (!byId.has(rec.id)) byId.set(rec.id, rec);
+      if (isNonLocalMatchRecord(rec) && !byId.has(rec.id)) byId.set(rec.id, rec);
     });
-    matchHistory = Array.from(byId.values()).sort((a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0));
+    const sortedAll = Array.from(byId.values()).sort((a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0));
+    const excessCloud = cloudRecords
+      .sort((a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0))
+      .slice(MAX_SAVED_ANALYSIS_GAMES);
+    matchHistory = sortedAll.slice(0, MAX_SAVED_ANALYSIS_GAMES);
     saveLocalMatchHistory();
     renderMatchHistoryDashboard();
     populateAnalysisMatchSelect();
+
+    for (const stale of excessCloud) {
+      if (!stale?.id) continue;
+      const stalePath = `users/${currentUser.uid}/matches/${stale.id}`;
+      try {
+        await deleteDoc(doc(db, 'users', currentUser.uid, 'matches', stale.id));
+      } catch (error) {
+        handleFirestoreError(error, OperationType.DELETE, stalePath);
+      }
+    }
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -515,9 +719,10 @@ async function deleteMatchFromHistory(matchId) {
 
 function renderMatchHistoryDashboard() {
   const aiMatches = matchHistory.filter((m) => m.category === 'ai');
-  const onlineMatches = matchHistory.filter((m) => m.category !== 'ai');
+  const onlineMatches = matchHistory.filter((m) => m.category === 'online');
+  const totalVisible = aiMatches.length + onlineMatches.length;
 
-  document.querySelector('#statTotalMatches').textContent = String(matchHistory.length);
+  document.querySelector('#statTotalMatches').textContent = String(totalVisible);
   document.querySelector('#statAIMatches').textContent = String(aiMatches.length);
   document.querySelector('#statOnlineMatches').textContent = String(onlineMatches.length);
 
@@ -562,10 +767,20 @@ function renderMatchHistoryDashboard() {
 
 function populateAnalysisMatchSelect() {
   if (!analysisMatchSelect) return;
+  const recentThree = matchHistory
+    .filter((m) => m.category === 'ai' || m.category === 'online')
+    .sort((a, b) => (b.playedAtMs || 0) - (a.playedAtMs || 0))
+    .slice(0, MAX_SAVED_ANALYSIS_GAMES);
+
+  if (activeAnalysisMatchId !== 'current' && !recentThree.some((m) => m.id === activeAnalysisMatchId)) {
+    activeAnalysisMatchId = 'current';
+    loadedHistoricalSession = null;
+  }
+
   const options = ['<option value="current">Current live board session</option>'];
-  matchHistory.forEach((m) => {
+  recentThree.forEach((m) => {
     const dateStr = new Date(m.playedAtMs || Date.now()).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
-    const tag = m.category === 'ai' ? 'AI' : m.category === 'online' ? 'Online' : 'Local';
+    const tag = m.category === 'ai' ? 'AI' : 'Online';
     const outcome = m.result.toUpperCase();
     options.push(`<option value="${escapeHtml(m.id)}"${activeAnalysisMatchId === m.id ? ' selected' : ''}>[${tag} · ${outcome}] vs ${escapeHtml(m.opponentName)} (${m.moveCount} moves · ${dateStr})</option>`);
   });
@@ -599,6 +814,24 @@ function getActiveAnalysisData() {
       title: loadedHistoricalSession.title,
       isHistorical: true,
       record: loadedHistoricalSession.record,
+      onlineMatchLocked: false,
+    };
+  }
+  if (state?.mode === 'online' && !state?.gameOver) {
+    return {
+      history: [],
+      positions: [
+        {
+          board: createInitialBoard(),
+          turn: 'white',
+          lastMove: null,
+          fen: 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1',
+        },
+      ],
+      title: 'Online match analysis unlocks after the game finishes.',
+      isHistorical: false,
+      record: null,
+      onlineMatchLocked: true,
     };
   }
   return {
@@ -607,6 +840,7 @@ function getActiveAnalysisData() {
     title: state?.gameOver ? 'What your game can teach you.' : 'Move-by-move Stockfish analysis & syntax.',
     isHistorical: false,
     record: null,
+    onlineMatchLocked: false,
   };
 }
 
@@ -1211,6 +1445,16 @@ function resetGame(options = {}) {
     flipped: options.flipped ?? ((nextMode === 'online' && options.onlineColor === 'black') || (nextMode === 'computer' && options.playerColor === 'black')),
     mode: nextMode,
     onlineColor: options.onlineColor || (nextMode === 'online' ? 'white' : null),
+    onlineRoomId: options.onlineRoomId || null,
+    onlineRoomCode: options.onlineRoomCode || null,
+    privateRoomHosting: Boolean(options.privateRoomHosting),
+    publicQueueSearching: Boolean(options.publicQueueSearching),
+    onlineOpponentName: options.onlineOpponentName || 'Online opponent',
+    onlineOpponentAvatar: options.onlineOpponentAvatar || '',
+    onlineAckPly: 0,
+    pendingOnlineOffer: options.pendingOnlineOffer || null,
+    onlineOfferSent: options.onlineOfferSent || null,
+    onlineChatLog: Array.isArray(options.onlineChatLog) ? options.onlineChatLog : [],
     playerColor: options.playerColor || state?.playerColor || 'white',
     timeControl: timeControl.id,
     onlineMatched: Boolean(options.onlineMatched),
@@ -1271,16 +1515,19 @@ function render() {
     button.classList.toggle('active', button.dataset.timeControl === playerProgress.selectedTimeControl);
   });
   document.querySelector('#aiDifficulty')?.classList.toggle('is-hidden', state.mode !== 'computer');
+  document.querySelector('#onlineFriendLobbyPanel')?.classList.toggle('is-hidden', state.mode !== 'online');
   document.querySelectorAll('.ai-side-button').forEach((button) => {
     button.classList.toggle('active', button.dataset.aiColor === state.playerColor);
   });
   queueOverlay?.classList.add('is-hidden');
   renderMatchmaking();
+  renderOnlineFeatures();
 }
 
 function renderMatchmaking() {
-  matchmakingModal.classList.toggle('is-hidden', !state.queued);
-  if (!state.queued) return;
+  const showPublicModal = Boolean(state.queued && state.publicQueueSearching);
+  matchmakingModal.classList.toggle('is-hidden', !showPublicModal);
+  if (!showPublicModal) return;
   const control = getTimeControl(state.timeControl);
   const searching = state.connectionStatus === 'searching';
   document.querySelector('#matchmakingTitle').textContent = searching ? 'Finding your opponent' : 'Connecting to online play';
@@ -1421,6 +1668,7 @@ function updateDualEvalBarUI(prefix, evalText, flipped, boardForFallback) {
     const bottomPill = document.querySelector('#bottomPlayerEvalPill');
     const bottomColor = state.mode === 'local' ? (state.flipped ? 'black' : 'white') : humanColor();
     const topColor = otherColor(bottomColor);
+    const hideLiveEval = state.mode === 'online';
 
     applyPieceSideTheme(topAvatar, topColor);
     applyPieceSideTheme(bottomAvatar, bottomColor);
@@ -1428,9 +1676,11 @@ function updateDualEvalBarUI(prefix, evalText, flipped, boardForFallback) {
     applyPieceSideTheme(bottomPill, bottomColor);
 
     if (topPill) {
+      topPill.classList.toggle('is-hidden', hideLiveEval);
       topPill.textContent = topColor === 'black' ? stats.blackLong : stats.whiteLong;
     }
     if (bottomPill) {
+      bottomPill.classList.toggle('is-hidden', hideLiveEval);
       bottomPill.textContent = bottomColor === 'white' ? stats.whiteLong : stats.blackLong;
     }
   }
@@ -1597,14 +1847,25 @@ function renderGamePanel() {
   const playerColor = humanColor();
   const bottomColor = state.mode === 'local' ? (state.flipped ? 'black' : 'white') : playerColor;
   const topColor = otherColor(bottomColor);
-  const topName = online ? 'Online opponent' : computer ? 'Knightfall AI' : 'Local opponent';
+  const topName = online
+    ? state.onlineMatched
+      ? state.onlineOpponentName || 'Online opponent'
+      : 'Knightfall arena'
+    : computer
+      ? 'Knightfall AI'
+      : 'Local opponent';
   document.querySelector('#topPlayerName').textContent = topName;
-  if (online && !state.onlineMatched) document.querySelector('#topPlayerName').textContent = 'Knightfall arena';
   document.querySelector('#topPlayerMeta').textContent = online
-    ? `${capitalize(topColor)} · connected`
+    ? `${capitalize(topColor)} · ${state.connectionStatus === 'reconnecting' ? 'reconnecting…' : 'connected'}`
     : computer ? `${capitalize(topColor)} · ${getDifficulty(state.aiDifficulty).name} (~${getDifficulty(state.aiDifficulty).elo} Elo)` : `${capitalize(topColor)} · Pass the board`;
   document.querySelector('#bottomPlayerMeta').textContent = `${capitalize(bottomColor)} · ${state.turn === bottomColor ? 'your move' : 'waiting'}`;
-  if (online && !state.onlineMatched) document.querySelector('#topPlayerMeta').textContent = state.connectionStatus === 'connecting' ? 'Secure connection starting' : 'Finding an opponent';
+  if (online && !state.onlineMatched) {
+    document.querySelector('#topPlayerMeta').textContent = state.queued
+      ? state.connectionStatus === 'connecting'
+        ? 'Secure connection starting'
+        : 'Finding an opponent'
+      : 'Select matchmaking option above';
+  }
   const topClockEl = document.querySelector('#topClock');
   const bottomClockEl = document.querySelector('#bottomClock');
   topClockEl.textContent = formatClock(state.clocks[topColor]);
@@ -1615,6 +1876,7 @@ function renderGamePanel() {
   bottomClockEl.classList.toggle('low-time-clock', isLowTimeForControl(state.clocks[bottomColor], state.timeControl));
 
   let status = state.gameOver ? state.result : `${capitalize(state.turn)} to move`;
+  if (!state.gameOver && online && !state.onlineMatched && !state.queued) status = 'Choose Find Public Match or Friend Room above';
   if (!state.gameOver && online && state.onlineMatched && state.turn !== playerColor) status = 'Opponent is thinking';
   if (!state.gameOver && computer && (state.aiThinking || state.turn !== playerColor)) status = 'Knightfall AI is thinking';
   if (state.queued) status = 'Searching for an opponent…';
@@ -1632,29 +1894,54 @@ function renderGamePanel() {
   const lastMove = state.history.at(-1);
   const liveSyntaxMain = document.querySelector('#liveMoveSyntaxMain');
   if (liveSyntaxMain) {
-    liveSyntaxMain.textContent = lastMove
-      ? `SAN: ${lastMove.notation} · UCI: ${lastMove.uci || '—'} · Eval: ${lastMove.evalText || '0.00'}`
-      : 'Opening position · 0 moves played';
+    if (online) {
+      liveSyntaxMain.textContent = lastMove
+        ? `SAN: ${lastMove.notation} · UCI: ${lastMove.uci || '—'}`
+        : 'Opening position · 0 moves played';
+    } else {
+      liveSyntaxMain.textContent = lastMove
+        ? `SAN: ${lastMove.notation} · UCI: ${lastMove.uci || '—'} · Eval: ${lastMove.evalText || '0.00'}`
+        : 'Opening position · 0 moves played';
+    }
   }
 
   // Update live Play Arena Dual-Side Evaluation Bar (Black stat on Black's side, White stat on White's side)
   updateDualEvalBarUI('play', lastMove?.evalText || '0.00', state.flipped, state.board);
 
+  // Ensure both player avatars show the custom profile picture (for user) or default pawn avatar (for no profile / Local / AI / Online opponent)
+  updatePlayArenaAvatars();
+
   // Update live Play Arena Captured Pieces Trays on both sides
   renderCapturedTrays('play', topColor, bottomColor, state.history, state.board);
 
-  moveListElement.innerHTML = state.history.map((entry) => `<li title="${escapeHtml(entry.note)}"><span>${escapeHtml(entry.notation)}</span><small>${escapeHtml(entry.uci || '')}</small></li>`).join('');
+  moveListElement.innerHTML = state.history
+    .map((entry) => {
+      const titleAttr = online && !state.gameOver ? '' : ` title="${escapeHtml(entry.note)}"`;
+      return `<li${titleAttr}><span>${escapeHtml(entry.notation)}</span><small>${escapeHtml(entry.uci || '')}</small></li>`;
+    })
+    .join('');
   const material = materialBalance(state.board);
   const materialText = material === 0 ? 'Even' : `${material > 0 ? 'White' : 'Black'} +${Math.abs(material).toFixed(1).replace('.0', '')}`;
   document.querySelector('#materialValue').textContent = materialText;
   document.querySelector('#balanceFill').style.width = `${Math.min(92, Math.max(8, 50 + material * 4))}%`;
   document.querySelector('#positionNote').textContent = positionNote();
 
+  const openReplayBtn = document.querySelector('#openReplayButton');
+  if (openReplayBtn) {
+    openReplayBtn.classList.toggle('is-hidden', Boolean(online && !state.gameOver));
+  }
+
   const coach = document.querySelector('#liveReviewCoach');
-  coach.className = `live-review-coach${lastMove ? ` ${lastMove.quality}` : ''}`;
-  coach.innerHTML = lastMove
-    ? `<span>Move ${state.history.length} · ${capitalize(lastMove.color)} · UCI ${escapeHtml(lastMove.uci || '')} · Eval ${escapeHtml(lastMove.evalText || '…')}</span><strong>${escapeHtml(lastMove.label)}: ${escapeHtml(lastMove.notation)}</strong><p>${escapeHtml(lastMove.note)}</p>`
-    : '<span>Move coach</span><strong>Your game story starts here.</strong><p>Every move gets algebraic syntax, UCI coordinates, and a live Stockfish evaluation.</p>';
+  if (coach) {
+    if (online) {
+      coach.className = 'live-review-coach is-hidden';
+    } else {
+      coach.className = `live-review-coach${lastMove ? ` ${lastMove.quality}` : ''}`;
+      coach.innerHTML = lastMove
+        ? `<span>Move ${state.history.length} · ${capitalize(lastMove.color)} · UCI ${escapeHtml(lastMove.uci || '')} · Eval ${escapeHtml(lastMove.evalText || '…')}</span><strong>${escapeHtml(lastMove.label)}: ${escapeHtml(lastMove.notation)}</strong><p>${escapeHtml(lastMove.note)}</p>`
+        : '<span>Move coach</span><strong>Your game story starts here.</strong><p>Every move gets algebraic syntax, UCI coordinates, and a live Stockfish evaluation.</p>';
+    }
+  }
 }
 
 /* ============================================================================
@@ -1672,6 +1959,12 @@ function renderReview() {
   const hasMoves = history.length > 0;
 
   empty.classList.toggle('is-hidden', hasMoves);
+  const emptyParagraph = empty?.querySelector('p');
+  if (emptyParagraph) {
+    emptyParagraph.textContent = activeData.onlineMatchLocked
+      ? 'Live analysis is disabled during an online match. Once your online game finishes, open this tab to inspect the full move-by-move Stockfish evaluation, or select a completed match above.'
+      : 'Make a few moves in the Play Arena or select a saved match from your history to inspect its full move syntax and Stockfish evaluations.';
+  }
   list.innerHTML = hasMoves ? history.map((entry, index) => {
     const plyNumber = index + 1;
     const moveNumber = Math.floor(index / 2) + 1;
@@ -1704,9 +1997,11 @@ function renderReview() {
   }).join('') : '';
 
   const pendingAnalysis = history.some((entry) => entry.quality === 'analyzing');
-  reviewState.textContent = stockfish.status === 'unavailable'
-    ? 'Quick analysis mode'
-    : pendingAnalysis ? 'Stockfish 18 analysing…' : 'Stockfish 18 verified';
+  reviewState.textContent = activeData.onlineMatchLocked
+    ? 'Unlocks after online match'
+    : stockfish.status === 'unavailable'
+      ? 'Quick analysis mode'
+      : pendingAnalysis ? 'Stockfish 18 analysing…' : 'Stockfish 18 verified';
   title.textContent = activeData.title;
 
   computeAndRenderAccuracyStats(history);
@@ -1742,6 +2037,10 @@ function computeAndRenderAccuracyStats(history) {
 }
 
 function openReplay() {
+  if (state?.mode === 'online' && !state?.gameOver) {
+    showToast('Analysis unlocks in the Analysis Studio tab after your online match ends.');
+    return;
+  }
   activeAnalysisMatchId = 'current';
   loadedHistoricalSession = null;
   populateAnalysisMatchSelect();
@@ -1858,9 +2157,20 @@ function stopReplay() {
 function handleSquareClick(event) {
   const squareElement = event.target.closest('.square');
   if (!squareElement || state.gameOver || state.queued) return;
-  if (state.mode === 'online' && state.turn !== state.onlineColor) {
-    showToast('It is your opponent’s turn.');
-    return;
+  if (state.mode === 'online') {
+    if (!state.onlineMatched) {
+      showToast('Waiting for an online opponent to match.');
+      return;
+    }
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      ensureOnlineSocketConnected();
+      showToast('Reconnecting to live match server — try your move in a moment.');
+      return;
+    }
+    if (state.turn !== state.onlineColor) {
+      showToast('It is your opponent’s turn.');
+      return;
+    }
   }
   if (!humanCanMove() || state.aiThinking) {
     showToast('Knightfall AI is thinking.');
@@ -2114,14 +2424,46 @@ function makeMove(move, remote = false) {
   if (gameEnded) {
     unlockLegendLadderIfEarned();
     saveCompletedMatchToHistory();
+    if (state.winner === null) {
+      playChessSound('draw');
+    } else if (state.mode === 'local' || state.winner === humanColor()) {
+      playChessSound('victory');
+    } else {
+      playChessSound('defeat');
+    }
+  } else if (isKingInCheck(state.board, state.turn)) {
+    playChessSound('check');
+  } else if (move.promotion) {
+    playChessSound('promote');
+  } else if (move.castle) {
+    playChessSound('castle');
+  } else if (next.captured || move.enPassant) {
+    playChessSound('capture');
+  } else {
+    playChessSound('move');
   }
   const shouldAIMove = !gameEnded && !remote && state.mode === 'computer' && state.turn === otherColor(humanColor());
   state.aiThinking = shouldAIMove;
   render();
   queueStockfishReview(historyIndex, state.gameRevision);
 
-  if (!remote && state.mode === 'online' && socket?.readyState === WebSocket.OPEN) {
-    socket.send(JSON.stringify({ type: 'move', move: { from: squareName(move.from), to: squareName(move.to), promotion: move.promotion ? (move.promotionPiece || 'q') : null }, clocks: state.clocks }));
+  if (!remote && state.mode === 'online') {
+    const movePayload = {
+      type: 'move',
+      roomId: state.onlineRoomId,
+      color: state.onlineColor,
+      ply: state.history.length,
+      move: {
+        from: squareName(move.from),
+        to: squareName(move.to),
+        promotion: move.promotion ? (move.promotionPiece || 'q') : null,
+      },
+      clocks: {
+        white: Math.max(0, Math.floor(state.clocks.white)),
+        black: Math.max(0, Math.floor(state.clocks.black)),
+      },
+    };
+    sendOnlineMoveWithRetry(movePayload);
   }
   if (gameEnded) {
     const hasEndFx = Boolean(tacticalEvents?.items?.some((it) => it.type === 'CHECKMATE' || it.type === 'STALEMATE'));
@@ -3210,7 +3552,18 @@ function capitalize(word) { return word ? word.charAt(0).toUpperCase() + word.sl
    ============================================================================ */
 function switchMode(mode) {
   if (mode === 'online') {
-    startOnlineMatch();
+    closeConnection();
+    const control = getTimeControl(playerProgress.selectedTimeControl);
+    resetGame({
+      mode: 'online',
+      onlineColor: 'white',
+      publicQueueSearching: false,
+      privateRoomHosting: false,
+      flipped: false,
+      timeControl: control.id,
+      connectionStatus: 'idle',
+    });
+    showToast('Online match lobby ready — choose Find Public Match or a 6-digit Friend Room.');
   } else if (mode === 'computer') {
     startComputerGame(state?.aiDifficulty || playerProgress.selectedDifficulty || 'intermediate');
   } else {
@@ -3238,31 +3591,99 @@ function startComputerGame(difficulty = 'intermediate', playerColor = state?.pla
   showToast(`${level.name} is ready — approximately ${level.elo} Elo.`);
 }
 
-function startOnlineMatch() {
-  if (!['http:', 'https:'].includes(location.protocol)) {
-    showToast('To play online, start the site with Node.js first.');
-    return;
+let onlineHeartbeatTimer = null;
+let onlineQueuePollTimer = null;
+let onlineReconnectTimer = null;
+let onlineMoveRetryTimer = null;
+let pendingOnlineMovePayload = null;
+
+function stopOnlineTimers() {
+  if (onlineHeartbeatTimer) {
+    clearInterval(onlineHeartbeatTimer);
+    onlineHeartbeatTimer = null;
   }
-  if (socket?.readyState === WebSocket.OPEN || state.queued) return;
-  const control = getTimeControl(playerProgress.selectedTimeControl);
-  resetGame({ mode: 'online', onlineColor: 'white', flipped: false, timeControl: control.id, connectionStatus: 'connecting' });
-  state.queued = true;
-  render();
-  const connection = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  if (onlineQueuePollTimer) {
+    clearInterval(onlineQueuePollTimer);
+    onlineQueuePollTimer = null;
+  }
+  if (onlineReconnectTimer) {
+    clearTimeout(onlineReconnectTimer);
+    onlineReconnectTimer = null;
+  }
+  if (onlineMoveRetryTimer) {
+    clearTimeout(onlineMoveRetryTimer);
+    onlineMoveRetryTimer = null;
+  }
+  pendingOnlineMovePayload = null;
+}
+
+function startOnlineHeartbeat() {
+  if (onlineHeartbeatTimer) clearInterval(onlineHeartbeatTimer);
+  onlineHeartbeatTimer = setInterval(() => {
+    if (
+      state &&
+      state.mode === 'online' &&
+      state.onlineMatched &&
+      !state.gameOver &&
+      socket?.readyState === WebSocket.OPEN
+    ) {
+      socket.send(
+        JSON.stringify({
+          type: 'heartbeat',
+          roomId: state.onlineRoomId,
+          color: state.onlineColor,
+          ply: state.history.length,
+        })
+      );
+    }
+  }, 5000);
+}
+
+function sendOnlineMoveWithRetry(movePayload, attempt = 1) {
+  pendingOnlineMovePayload = movePayload;
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify(movePayload));
+  } else {
+    ensureOnlineSocketConnected();
+  }
+
+  if (onlineMoveRetryTimer) clearTimeout(onlineMoveRetryTimer);
+  if (attempt <= 4) {
+    onlineMoveRetryTimer = setTimeout(() => {
+      if (
+        state &&
+        state.mode === 'online' &&
+        !state.gameOver &&
+        pendingOnlineMovePayload &&
+        (state.onlineAckPly || 0) < pendingOnlineMovePayload.ply
+      ) {
+        sendOnlineMoveWithRetry(pendingOnlineMovePayload, attempt + 1);
+      }
+    }, 1800);
+  }
+}
+
+function attachSocketHandlers(connection, onOpenCallback) {
   socket = connection;
   connection.addEventListener('open', () => {
     if (socket !== connection) return;
-    state.connectionStatus = 'searching';
-    render();
-    connection.send(JSON.stringify({ type: 'joinQueue', timeControl: control.id }));
+    if (typeof onOpenCallback === 'function') onOpenCallback();
   });
-  connection.addEventListener('message', (event) => handleServerMessage(JSON.parse(event.data)));
+  connection.addEventListener('message', (event) => {
+    try {
+      handleServerMessage(JSON.parse(event.data));
+    } catch {
+      /* ignore malformed frame */
+    }
+  });
   connection.addEventListener('error', () => {
     if (socket !== connection) return;
-    state.queued = false;
-    state.connectionStatus = 'error';
-    render();
-    showToast('Could not reach the game server.');
+    if (state.queued) {
+      state.queued = false;
+      state.connectionStatus = 'error';
+      render();
+      showToast('Could not reach the game server.');
+    }
   });
   connection.addEventListener('close', () => {
     if (socket !== connection) return;
@@ -3272,46 +3693,801 @@ function startOnlineMatch() {
       state.connectionStatus = 'error';
       render();
       showToast('The online connection closed. Try searching again.');
+    } else if (state.mode === 'online' && state.onlineMatched && !state.gameOver && state.onlineRoomId) {
+      state.connectionStatus = 'reconnecting';
+      renderGamePanel();
+      if (onlineReconnectTimer) clearTimeout(onlineReconnectTimer);
+      onlineReconnectTimer = setTimeout(() => {
+        ensureOnlineSocketConnected();
+      }, 800);
     }
   });
 }
 
+function ensureOnlineSocketConnected() {
+  if (!state || state.mode !== 'online' || !state.onlineMatched || state.gameOver || !state.onlineRoomId) return;
+  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) return;
+
+  const connection = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  attachSocketHandlers(connection, () => {
+    state.connectionStatus = 'connected';
+    renderGamePanel();
+    connection.send(
+      JSON.stringify({
+        type: 'rejoinRoom',
+        roomId: state.onlineRoomId,
+        playerId: getOnlinePlayerId(),
+        color: state.onlineColor,
+        profile: getLocalPlayerProfile(),
+      })
+    );
+    if (pendingOnlineMovePayload && (state.onlineAckPly || 0) < pendingOnlineMovePayload.ply) {
+      connection.send(JSON.stringify(pendingOnlineMovePayload));
+    }
+  });
+}
+
+const SOUND_ENABLED_KEY = 'knightfall_sound_enabled_v1';
+let chessAudioCtx = null;
+
+function isSoundEnabled() {
+  try {
+    const raw = localStorage.getItem(SOUND_ENABLED_KEY);
+    return raw === null ? true : raw !== 'false';
+  } catch {
+    return true;
+  }
+}
+
+function applySoundToggleUI() {
+  const enabled = isSoundEnabled();
+  const btn = document.querySelector('#soundToggleButton');
+  const icon = document.querySelector('#soundToggleIcon');
+  const label = document.querySelector('#soundToggleLabel');
+  if (btn) btn.setAttribute('aria-pressed', String(enabled));
+  if (icon) icon.textContent = enabled ? '🔊' : '🔇';
+  if (label) label.textContent = enabled ? 'Sound On' : 'Muted';
+}
+
+function toggleSoundEnabled() {
+  const next = !isSoundEnabled();
+  try {
+    localStorage.setItem(SOUND_ENABLED_KEY, String(next));
+  } catch {
+    /* ignore */
+  }
+  applySoundToggleUI();
+  if (next) playChessSound('move');
+  showToast(next ? 'Chess board sound effects enabled.' : 'Chess board sound effects muted.');
+}
+
+function getChessAudioContext() {
+  if (!isSoundEnabled()) return null;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!chessAudioCtx) {
+    try {
+      chessAudioCtx = new AudioCtx();
+    } catch {
+      return null;
+    }
+  }
+  if (chessAudioCtx.state === 'suspended') {
+    chessAudioCtx.resume().catch(() => {});
+  }
+  return chessAudioCtx;
+}
+
+function playChessSound(type = 'move') {
+  const ctx = getChessAudioContext();
+  if (!ctx) return;
+  try {
+    const now = ctx.currentTime;
+    const playTone = (freqStart, freqEnd, duration, wave = 'triangle', gainPeak = 0.16, delay = 0) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = wave;
+      osc.frequency.setValueAtTime(freqStart, now + delay);
+      if (freqEnd && freqEnd !== freqStart) {
+        osc.frequency.exponentialRampToValueAtTime(Math.max(20, freqEnd), now + delay + duration);
+      }
+      gain.gain.setValueAtTime(0.001, now + delay);
+      gain.gain.linearRampToValueAtTime(gainPeak, now + delay + Math.min(0.014, duration * 0.25));
+      gain.gain.exponentialRampToValueAtTime(0.0008, now + delay + duration);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + delay);
+      osc.stop(now + delay + duration + 0.01);
+    };
+
+    if (type === 'move') {
+      playTone(175, 84, 0.085, 'triangle', 0.2);
+      playTone(320, 140, 0.045, 'sine', 0.07);
+    } else if (type === 'capture') {
+      playTone(280, 92, 0.11, 'sawtooth', 0.16);
+      playTone(520, 165, 0.075, 'triangle', 0.18, 0.018);
+    } else if (type === 'check') {
+      playTone(587.33, 587.33, 0.16, 'sine', 0.18, 0);
+      playTone(880, 880, 0.24, 'triangle', 0.16, 0.07);
+    } else if (type === 'castle') {
+      playTone(170, 86, 0.075, 'triangle', 0.18, 0);
+      playTone(210, 102, 0.08, 'triangle', 0.18, 0.075);
+    } else if (type === 'promote') {
+      playTone(523.25, 523.25, 0.11, 'triangle', 0.15, 0);
+      playTone(659.25, 659.25, 0.11, 'triangle', 0.15, 0.07);
+      playTone(783.99, 783.99, 0.14, 'triangle', 0.16, 0.14);
+      playTone(1046.5, 1046.5, 0.22, 'sine', 0.18, 0.21);
+    } else if (type === 'gameStart') {
+      playTone(440, 440, 0.12, 'sine', 0.14, 0);
+      playTone(659.25, 659.25, 0.2, 'triangle', 0.16, 0.09);
+    } else if (type === 'victory') {
+      playTone(523.25, 523.25, 0.14, 'triangle', 0.15, 0);
+      playTone(659.25, 659.25, 0.14, 'triangle', 0.15, 0.09);
+      playTone(783.99, 783.99, 0.16, 'triangle', 0.16, 0.18);
+      playTone(1046.5, 1046.5, 0.34, 'sine', 0.2, 0.27);
+    } else if (type === 'defeat') {
+      playTone(392, 370, 0.16, 'sine', 0.14, 0);
+      playTone(349.23, 330, 0.16, 'sine', 0.14, 0.13);
+      playTone(293.66, 261.63, 0.28, 'triangle', 0.15, 0.26);
+    } else if (type === 'draw') {
+      playTone(440, 440, 0.14, 'sine', 0.13, 0);
+      playTone(523.25, 440, 0.2, 'triangle', 0.13, 0.12);
+    } else if (type === 'chat') {
+      playTone(640, 860, 0.06, 'sine', 0.11, 0);
+    }
+  } catch {
+    /* ignore audio errors */
+  }
+}
+
+let topReactionTimer = null;
+let bottomReactionTimer = null;
+
+function showFloatingReaction(senderColor, text) {
+  if (!text || !state) return;
+  const bottomColor = state.flipped ? 'black' : 'white';
+  const isBottom = senderColor === bottomColor;
+  const bubble = document.querySelector(isBottom ? '#bottomReactionBubble' : '#topReactionBubble');
+  if (!bubble) return;
+
+  bubble.textContent = text;
+  bubble.classList.remove('is-hidden', 'pop-active');
+  // Force reflow to restart keyframe animation
+  void bubble.offsetWidth;
+  bubble.classList.add('pop-active');
+
+  if (isBottom) {
+    clearTimeout(bottomReactionTimer);
+    bottomReactionTimer = setTimeout(() => {
+      bubble.classList.add('is-hidden');
+      bubble.classList.remove('pop-active');
+    }, 2800);
+  } else {
+    clearTimeout(topReactionTimer);
+    topReactionTimer = setTimeout(() => {
+      bubble.classList.add('is-hidden');
+      bubble.classList.remove('pop-active');
+    }, 2800);
+  }
+}
+
+function renderOnlineChatFeed() {
+  const feed = document.querySelector('#onlineChatFeed');
+  if (!feed || !state) return;
+  const logs = Array.isArray(state.onlineChatLog) ? state.onlineChatLog : [];
+  if (!logs.length) {
+    feed.innerHTML = '<p class="online-chat-empty">Send an emoji reaction or quick message to your opponent.</p>';
+    return;
+  }
+  const myColor = humanColor();
+  feed.innerHTML = logs
+    .map((entry) => {
+      const isMe = entry.senderColor === myColor;
+      const author = isMe ? 'You' : entry.senderName || state.onlineOpponentName || 'Opponent';
+      return `<div class="chat-msg-row ${isMe ? 'chat-msg-self' : 'chat-msg-opp'} ${entry.kind === 'emoji' ? 'chat-msg-emoji' : ''}">
+        <span class="chat-msg-author">${escapeHtml(author)}</span>
+        <span class="chat-msg-body">${escapeHtml(entry.text)}</span>
+      </div>`;
+    })
+    .join('');
+  feed.scrollTop = feed.scrollHeight;
+}
+
+function renderOnlineFeatures() {
+  if (!state) return;
+  const isOnline = state.mode === 'online';
+  const isMatched = Boolean(isOnline && state.onlineMatched);
+
+  // Online lobby header status badge
+  const roomBadge = document.querySelector('#onlineLobbyRoomBadge');
+  if (roomBadge && isOnline) {
+    if (isMatched) {
+      roomBadge.textContent = `Live Match vs ${state.onlineOpponentName}${state.onlineRoomCode ? ` · Room ${state.onlineRoomCode}` : ''}`;
+    } else if (state.privateRoomHosting && state.onlineRoomCode) {
+      roomBadge.textContent = `Waiting for friend to join code ${state.onlineRoomCode}…`;
+    } else if (state.queued && state.publicQueueSearching) {
+      roomBadge.textContent = 'Searching public arena queue…';
+    } else {
+      roomBadge.textContent = 'Select how you want to pair below';
+    }
+  }
+
+  // Friend room code readout in the lobby bar
+  const codeBox = document.querySelector('#activeFriendCodeBox');
+  const codeVal = document.querySelector('#friendRoomCodeValue');
+  const hasRoomCode = Boolean(isOnline && state.onlineRoomCode);
+  if (codeBox) codeBox.classList.toggle('is-hidden', !hasRoomCode);
+  if (codeVal && state.onlineRoomCode) codeVal.textContent = state.onlineRoomCode;
+
+  // Offer Draw button in Play Arena action bar
+  const offerDrawBtn = document.querySelector('#offerDrawButton');
+  if (offerDrawBtn) {
+    const canOfferDraw = isMatched && !state.gameOver;
+    offerDrawBtn.classList.toggle('is-hidden', !canOfferDraw);
+    const drawPending = state.onlineOfferSent === 'draw';
+    offerDrawBtn.disabled = drawPending;
+    offerDrawBtn.textContent = drawPending ? 'Draw Offered…' : 'Offer draw';
+  }
+
+  // Incoming Draw / Rematch Offer Banner in Moves Panel
+  const offerBanner = document.querySelector('#onlineOfferBanner');
+  const offerKicker = document.querySelector('#onlineOfferKicker');
+  const offerText = document.querySelector('#onlineOfferText');
+  if (offerBanner) {
+    const offer = isMatched ? state.pendingOnlineOffer : null;
+    offerBanner.classList.toggle('is-hidden', !offer);
+    if (offer && offerKicker && offerText) {
+      const oppName = offer.fromName || state.onlineOpponentName || 'Opponent';
+      if (offer.kind === 'draw') {
+        offerKicker.textContent = 'Draw Offer';
+        offerText.textContent = `${oppName} offered a mutual draw (½–½).`;
+      } else {
+        offerKicker.textContent = 'Rematch Challenge';
+        offerText.textContent = `${oppName} wants an instant rematch with swapped colors!`;
+      }
+    }
+  }
+
+  // Rematch controls inside Game End Modal
+  const offerRematchBtn = document.querySelector('#offerRematchButton');
+  const modalRematchBanner = document.querySelector('#modalRematchBanner');
+  const modalRematchText = document.querySelector('#modalRematchText');
+  if (offerRematchBtn) {
+    const showRematchBtn = isMatched && state.gameOver && Boolean(state.onlineRoomId);
+    offerRematchBtn.classList.toggle('is-hidden', !showRematchBtn);
+    const rematchSent = state.onlineOfferSent === 'rematch';
+    offerRematchBtn.disabled = rematchSent;
+    offerRematchBtn.textContent = rematchSent ? 'Rematch Offered…' : 'Offer Rematch';
+  }
+  if (modalRematchBanner) {
+    const isRematchOffer = isMatched && state.pendingOnlineOffer?.kind === 'rematch';
+    modalRematchBanner.classList.toggle('is-hidden', !isRematchOffer);
+    if (isRematchOffer && modalRematchText) {
+      const oppName = state.pendingOnlineOffer.fromName || state.onlineOpponentName || 'Your opponent';
+      modalRematchText.textContent = `${oppName} wants a rematch!`;
+    }
+  }
+
+  // Live Quick Chat & Emoji Reactions Box
+  const chatBox = document.querySelector('#onlineChatBox');
+  if (chatBox) {
+    chatBox.classList.toggle('is-hidden', !isMatched);
+    if (isMatched) renderOnlineChatFeed();
+  }
+}
+
+function openPublicQueueSocket(controlId) {
+  const connection = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  attachSocketHandlers(connection, () => {
+    if (!state || state.mode !== 'online' || !state.queued || !state.publicQueueSearching || state.onlineMatched) return;
+    state.connectionStatus = 'searching';
+    render();
+    connection.send(
+      JSON.stringify({
+        type: 'joinQueue',
+        timeControl: controlId,
+        playerId: getOnlinePlayerId(),
+        profile: getLocalPlayerProfile(),
+      })
+    );
+  });
+}
+
+function startOnlineMatch() {
+  if (!['http:', 'https:'].includes(location.protocol)) {
+    showToast('To play online, start the site with Node.js first.');
+    return;
+  }
+  closeConnection();
+  const control = getTimeControl(playerProgress.selectedTimeControl);
+  resetGame({
+    mode: 'online',
+    onlineColor: 'white',
+    publicQueueSearching: true,
+    privateRoomHosting: false,
+    flipped: false,
+    timeControl: control.id,
+    connectionStatus: 'connecting',
+  });
+  state.queued = true;
+  state.publicQueueSearching = true;
+  render();
+  openPublicQueueSocket(control.id);
+
+  if (onlineQueuePollTimer) clearInterval(onlineQueuePollTimer);
+  onlineQueuePollTimer = setInterval(() => {
+    if (!state || state.mode !== 'online' || !state.queued || !state.publicQueueSearching || state.onlineMatched) {
+      clearInterval(onlineQueuePollTimer);
+      onlineQueuePollTimer = null;
+      return;
+    }
+    if (socket?.readyState === WebSocket.OPEN) {
+      socket.send(
+        JSON.stringify({
+          type: 'joinQueue',
+          timeControl: state.timeControl || control.id,
+          playerId: getOnlinePlayerId(),
+          profile: getLocalPlayerProfile(),
+        })
+      );
+    } else if (!socket || socket.readyState === WebSocket.CLOSED || socket.readyState === WebSocket.CLOSING) {
+      openPublicQueueSocket(state.timeControl || control.id);
+    }
+  }, 2500);
+}
+
+function startPrivateRoomHost() {
+  if (!['http:', 'https:'].includes(location.protocol)) {
+    showToast('To play online, start the site with Node.js first.');
+    return;
+  }
+  closeConnection();
+  const control = getTimeControl(playerProgress.selectedTimeControl);
+  resetGame({
+    mode: 'online',
+    onlineColor: 'white',
+    privateRoomHosting: true,
+    publicQueueSearching: false,
+    flipped: false,
+    timeControl: control.id,
+    connectionStatus: 'connecting',
+  });
+  state.queued = true;
+  state.publicQueueSearching = false;
+  render();
+  const connection = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  attachSocketHandlers(connection, () => {
+    state.connectionStatus = 'searching';
+    render();
+    connection.send(
+      JSON.stringify({
+        type: 'createPrivateRoom',
+        timeControl: control.id,
+        playerId: getOnlinePlayerId(),
+        profile: getLocalPlayerProfile(),
+      })
+    );
+  });
+}
+
+function joinPrivateRoomByCode(rawCode) {
+  if (!['http:', 'https:'].includes(location.protocol)) {
+    showToast('To play online, start the site with Node.js first.');
+    return;
+  }
+  const cleanCode = String(rawCode || '').replace(/\D/g, '').slice(0, 6);
+  if (cleanCode.length !== 6) {
+    showToast('Please enter a valid 6-digit friend room code.');
+    return;
+  }
+  closeConnection();
+  const control = getTimeControl(playerProgress.selectedTimeControl);
+  resetGame({
+    mode: 'online',
+    onlineColor: 'black',
+    onlineRoomCode: cleanCode,
+    privateRoomHosting: false,
+    publicQueueSearching: false,
+    flipped: false,
+    timeControl: control.id,
+    connectionStatus: 'connecting',
+  });
+  state.queued = true;
+  state.publicQueueSearching = false;
+  render();
+  const connection = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws`);
+  attachSocketHandlers(connection, () => {
+    state.connectionStatus = 'searching';
+    render();
+    connection.send(
+      JSON.stringify({
+        type: 'joinPrivateRoom',
+        roomCode: cleanCode,
+        playerId: getOnlinePlayerId(),
+        profile: getLocalPlayerProfile(),
+      })
+    );
+  });
+}
+
+function copyFriendRoomCode() {
+  const code = state?.onlineRoomCode;
+  if (!code) return;
+  navigator.clipboard?.writeText(code);
+  showToast(`Copied 6-digit room code ${code} to clipboard!`);
+}
+
+function sendOnlineDrawOffer() {
+  if (!state || state.mode !== 'online' || !state.onlineMatched || state.gameOver || !state.onlineRoomId) return;
+  if (state.onlineOfferSent === 'draw') return;
+  ensureOnlineSocketConnected();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'offerDraw', roomId: state.onlineRoomId }));
+    state.onlineOfferSent = 'draw';
+    renderOnlineFeatures();
+    showToast('Draw offer sent to your opponent.');
+  }
+}
+
+function sendOnlineRematchOffer() {
+  if (!state || state.mode !== 'online' || !state.onlineMatched || !state.onlineRoomId) return;
+  if (state.onlineOfferSent === 'rematch') return;
+  ensureOnlineSocketConnected();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(JSON.stringify({ type: 'offerRematch', roomId: state.onlineRoomId }));
+    state.onlineOfferSent = 'rematch';
+    renderOnlineFeatures();
+    showToast('Rematch challenge sent to your opponent!');
+  }
+}
+
+function respondToOnlineOffer(accept) {
+  if (!state || !state.pendingOnlineOffer || !state.onlineRoomId) return;
+  const offerKind = state.pendingOnlineOffer.kind;
+  state.pendingOnlineOffer = null;
+  renderOnlineFeatures();
+  ensureOnlineSocketConnected();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(
+      JSON.stringify({
+        type: offerKind === 'draw' ? 'respondDraw' : 'respondRematch',
+        roomId: state.onlineRoomId,
+        accept: Boolean(accept),
+      })
+    );
+  }
+}
+
+function sendOnlineChat(kind, text) {
+  if (!state || state.mode !== 'online' || !state.onlineMatched || !state.onlineRoomId) return;
+  const cleanText = String(text || '').trim().slice(0, 120);
+  if (!cleanText) return;
+  ensureOnlineSocketConnected();
+  if (socket?.readyState === WebSocket.OPEN) {
+    socket.send(
+      JSON.stringify({
+        type: 'chatMessage',
+        roomId: state.onlineRoomId,
+        kind: kind === 'emoji' ? 'emoji' : 'text',
+        text: cleanText,
+      })
+    );
+  }
+}
+
+function applyOpponentProfileToState(profile) {
+  if (!profile || typeof profile !== 'object' || !state) return;
+  if (profile.name && typeof profile.name === 'string') {
+    state.onlineOpponentName = profile.name;
+  }
+  if (typeof profile.avatar === 'string') {
+    state.onlineOpponentAvatar = profile.avatar;
+  }
+  updatePlayArenaAvatars();
+  renderGamePanel();
+}
+
+function reconcileServerMoves(serverMoves, clocks) {
+  if (!Array.isArray(serverMoves) || !state) return false;
+  let appliedAny = false;
+
+  if (serverMoves.length > state.history.length) {
+    for (let idx = state.history.length; idx < serverMoves.length; idx += 1) {
+      const m = serverMoves[idx];
+      if (!m || typeof m.from !== 'string' || typeof m.to !== 'string') break;
+      const from = nameToSquare(m.from);
+      const to = nameToSquare(m.to);
+      const legalMove = legalMovesFor(from).find(
+        (candidate) => candidate.to.r === to.r && candidate.to.c === to.c
+      );
+      if (!legalMove) break;
+      if (legalMove.promotion) {
+        legalMove.promotionPiece = m.promotion || 'q';
+      }
+      if (m.clocks && Number.isFinite(Number(m.clocks.white)) && Number.isFinite(Number(m.clocks.black))) {
+        state.clocks = {
+          white: Math.max(0, Math.floor(Number(m.clocks.white))),
+          black: Math.max(0, Math.floor(Number(m.clocks.black))),
+        };
+      }
+      makeMove(legalMove, true);
+      state.onlineAckPly = state.history.length;
+      appliedAny = true;
+    }
+  }
+
+  if (clocks && Number.isFinite(Number(clocks.white)) && Number.isFinite(Number(clocks.black))) {
+    state.clocks = {
+      white: Math.max(0, Math.floor(Number(clocks.white))),
+      black: Math.max(0, Math.floor(Number(clocks.black))),
+    };
+    renderGamePanel();
+  }
+  return appliedAny;
+}
+
 function handleServerMessage(message) {
+  if (!message || typeof message !== 'object') return;
+
   if (message.type === 'queued') {
     state.connectionStatus = 'searching';
     render();
     return;
   }
-  if (message.type === 'matchFound') {
-    resetGame({ mode: 'online', onlineColor: message.color, flipped: message.color === 'black', timeControl: message.timeControl || playerProgress.selectedTimeControl, onlineMatched: true, connectionStatus: 'connected' });
-    showToast(`Match found — you are playing ${message.color}.`);
+
+  if (message.type === 'privateRoomCreated') {
+    state.onlineRoomCode = message.roomCode;
+    state.privateRoomHosting = true;
+    state.connectionStatus = 'searching';
+    render();
+    showToast(`Private room code ${message.roomCode} created! Share it with your friend.`);
+    return;
   }
+
+  if (message.type === 'privateRoomError') {
+    state.queued = false;
+    state.privateRoomHosting = false;
+    render();
+    showToast(message.message || 'Could not join that private room code.');
+    return;
+  }
+
+  if (message.type === 'matchFound') {
+    if (onlineQueuePollTimer) {
+      clearInterval(onlineQueuePollTimer);
+      onlineQueuePollTimer = null;
+    }
+    if (state?.onlineMatched && state?.onlineRoomId && state.onlineRoomId === message.roomId) {
+      return;
+    }
+    const oppName = message.opponentProfile?.name || 'Online opponent';
+    const oppAvatar = message.opponentProfile?.avatar || '';
+    gameEndModal.classList.add('is-hidden');
+    resetGame({
+      mode: 'online',
+      onlineRoomId: message.roomId || null,
+      onlineRoomCode: message.roomCode || state?.onlineRoomCode || null,
+      onlineColor: message.color,
+      onlineOpponentName: oppName,
+      onlineOpponentAvatar: oppAvatar,
+      flipped: message.color === 'black',
+      timeControl: message.timeControl || playerProgress.selectedTimeControl,
+      onlineMatched: true,
+      connectionStatus: 'connected',
+    });
+    startOnlineHeartbeat();
+    playChessSound('gameStart');
+    showToast(`Match found — you are playing ${message.color} against ${oppName}.`);
+    return;
+  }
+
+  if (message.type === 'rematchStarted') {
+    const oppName = message.opponentProfile?.name || state?.onlineOpponentName || 'Online opponent';
+    const oppAvatar = message.opponentProfile?.avatar ?? state?.onlineOpponentAvatar ?? '';
+    const existingChat = Array.isArray(state?.onlineChatLog) ? state.onlineChatLog : [];
+    gameEndModal.classList.add('is-hidden');
+    resetGame({
+      mode: 'online',
+      onlineRoomId: message.roomId || state?.onlineRoomId || null,
+      onlineRoomCode: message.roomCode || state?.onlineRoomCode || null,
+      onlineColor: message.color,
+      onlineOpponentName: oppName,
+      onlineOpponentAvatar: oppAvatar,
+      onlineChatLog: existingChat,
+      flipped: message.color === 'black',
+      timeControl: message.timeControl || state?.timeControl || playerProgress.selectedTimeControl,
+      onlineMatched: true,
+      connectionStatus: 'connected',
+    });
+    startOnlineHeartbeat();
+    playChessSound('gameStart');
+    showToast(`Rematch started — colors swapped! You are now playing ${message.color}.`);
+    return;
+  }
+
+  if (message.type === 'opponentProfile') {
+    applyOpponentProfileToState(message.opponentProfile);
+    return;
+  }
+
+  if (message.type === 'drawOffered') {
+    state.pendingOnlineOffer = {
+      kind: 'draw',
+      fromName: message.fromName || state.onlineOpponentName || 'Opponent',
+    };
+    playChessSound('chat');
+    renderOnlineFeatures();
+    showToast(`${state.pendingOnlineOffer.fromName} offered a draw.`);
+    return;
+  }
+
+  if (message.type === 'drawAccepted') {
+    state.pendingOnlineOffer = null;
+    state.onlineOfferSent = null;
+    playChessSound('draw');
+    endGame('Draw agreed by mutual consent (½–½)', null);
+    return;
+  }
+
+  if (message.type === 'drawDeclined') {
+    state.pendingOnlineOffer = null;
+    state.onlineOfferSent = null;
+    renderOnlineFeatures();
+    showToast('Draw offer was declined.');
+    return;
+  }
+
+  if (message.type === 'rematchOffered') {
+    state.pendingOnlineOffer = {
+      kind: 'rematch',
+      fromName: message.fromName || state.onlineOpponentName || 'Opponent',
+    };
+    playChessSound('chat');
+    renderOnlineFeatures();
+    showToast(`${state.pendingOnlineOffer.fromName} wants an instant rematch!`);
+    return;
+  }
+
+  if (message.type === 'rematchDeclined') {
+    state.pendingOnlineOffer = null;
+    state.onlineOfferSent = null;
+    renderOnlineFeatures();
+    showToast('Rematch offer was declined.');
+    return;
+  }
+
+  if (message.type === 'chatMessage') {
+    if (!Array.isArray(state.onlineChatLog)) state.onlineChatLog = [];
+    state.onlineChatLog.push({
+      senderColor: message.senderColor,
+      senderName: message.senderName || state.onlineOpponentName || 'Player',
+      kind: message.kind === 'emoji' ? 'emoji' : 'text',
+      text: message.text,
+      timestamp: message.timestamp || Date.now(),
+    });
+    if (state.onlineChatLog.length > 60) state.onlineChatLog.shift();
+    renderOnlineChatFeed();
+    showFloatingReaction(message.senderColor, message.text);
+    playChessSound('chat');
+    return;
+  }
+
+  if (message.type === 'moveAck') {
+    if (Number.isFinite(Number(message.ply))) {
+      state.onlineAckPly = Math.max(state.onlineAckPly || 0, Number(message.ply));
+      if (pendingOnlineMovePayload && pendingOnlineMovePayload.ply <= state.onlineAckPly) {
+        pendingOnlineMovePayload = null;
+        if (onlineMoveRetryTimer) {
+          clearTimeout(onlineMoveRetryTimer);
+          onlineMoveRetryTimer = null;
+        }
+      }
+    }
+    return;
+  }
+
+  if (message.type === 'syncState') {
+    if (message.opponentProfile) {
+      applyOpponentProfileToState(message.opponentProfile);
+    }
+    state.connectionStatus = 'connected';
+    reconcileServerMoves(message.moves, message.clocks);
+    renderGamePanel();
+    return;
+  }
+
   if (message.type === 'opponentMove') {
+    if (message.opponentProfile) {
+      applyOpponentProfileToState(message.opponentProfile);
+    }
+
+    // Prefer full server move history reconciliation if provided
+    if (Array.isArray(message.moves) && message.moves.length > state.history.length) {
+      reconcileServerMoves(message.moves, message.clocks);
+      return;
+    }
+
+    // Ignore duplicate broadcast if we already applied this ply
+    if (Number.isFinite(Number(message.ply)) && state.history.length >= Number(message.ply)) {
+      return;
+    }
+
     const from = nameToSquare(message.move.from);
     const to = nameToSquare(message.move.to);
     const move = legalMovesFor(from).find((candidate) => candidate.to.r === to.r && candidate.to.c === to.c);
     if (move) {
       if (message.clocks && Number.isFinite(message.clocks.white) && Number.isFinite(message.clocks.black)) {
-        state.clocks = { white: Math.max(0, Math.floor(message.clocks.white)), black: Math.max(0, Math.floor(message.clocks.black)) };
+        state.clocks = {
+          white: Math.max(0, Math.floor(message.clocks.white)),
+          black: Math.max(0, Math.floor(message.clocks.black)),
+        };
       }
       if (move.promotion) move.promotionPiece = message.move.promotion || 'q';
       makeMove(move, true);
-    } else showToast('The game lost sync. Start a fresh match.');
+      state.onlineAckPly = state.history.length;
+    } else if (socket?.readyState === WebSocket.OPEN && state.onlineRoomId) {
+      socket.send(
+        JSON.stringify({
+          type: 'requestSync',
+          roomId: state.onlineRoomId,
+          color: state.onlineColor,
+          ply: state.history.length,
+        })
+      );
+    }
+    return;
   }
-  if (message.type === 'opponentResigned') endGame('Opponent resigned — you win', humanColor());
-  if (message.type === 'opponentLeft') endGame('Opponent left — you win', humanColor());
-  if (message.type === 'error') showToast(message.message);
+
+  if (message.type === 'opponentResigned') {
+    stopOnlineTimers();
+    playChessSound('victory');
+    endGame('Opponent resigned — you win', humanColor());
+    return;
+  }
+  if (message.type === 'opponentLeft') {
+    stopOnlineTimers();
+    playChessSound('victory');
+    endGame('Opponent left — you win', humanColor());
+    return;
+  }
+  if (message.type === 'opponentLeftRoom') {
+    state.pendingOnlineOffer = null;
+    state.onlineOfferSent = null;
+    renderOnlineFeatures();
+    showToast('Your opponent left the online room.');
+    return;
+  }
+  if (message.type === 'error') {
+    showToast(message.message);
+  }
 }
 
 function nameToSquare(name) { return { r: 8 - Number(name[1]), c: FILES.indexOf(name[0]) }; }
 function closeConnection() {
-  if (socket) { socket.close(); socket = null; }
+  stopOnlineTimers();
+  if (socket) {
+    if (socket.readyState === WebSocket.OPEN && state?.onlineRoomId) {
+      try {
+        socket.send(JSON.stringify({ type: 'leaveRoom', roomId: state.onlineRoomId }));
+      } catch {
+        /* ignore */
+      }
+    }
+    socket.close();
+    socket = null;
+  }
 }
 
 function cancelOnlineSearch() {
   closeConnection();
-  resetGame({ mode: 'local', flipped: false });
-  showToast('Search cancelled. Local game ready.');
+  const control = getTimeControl(playerProgress.selectedTimeControl);
+  resetGame({
+    mode: 'online',
+    onlineColor: 'white',
+    flipped: false,
+    timeControl: control.id,
+  });
+  showToast('Public search cancelled. You can search again or use a 6-digit Friend Room.');
 }
 
 function endGame(result, winner = null) {
@@ -3319,6 +4495,8 @@ function endGame(result, winner = null) {
   state.gameOver = true;
   state.aiThinking = false;
   state.queued = false;
+  state.pendingOnlineOffer = null;
+  state.onlineOfferSent = null;
   state.result = result;
   state.winner = winner;
   unlockLegendLadderIfEarned();
@@ -3352,6 +4530,7 @@ function showGameEndModal() {
     message.textContent = 'Your match is saved in your archive. Open the Analysis Studio to inspect Stockfish’s recommended improvements.';
     card.classList.add('loss');
   }
+  renderOnlineFeatures();
   gameEndModal.classList.remove('is-hidden');
 }
 
@@ -3361,8 +4540,14 @@ function restartCurrentGame() {
   if (mode === 'computer') startComputerGame(difficulty);
   else if (mode === 'online') {
     closeConnection();
-    resetGame({ mode: 'local', flipped: false });
-    showToast('Start a new online match from the Online match button.');
+    const control = getTimeControl(playerProgress.selectedTimeControl);
+    resetGame({
+      mode: 'online',
+      onlineColor: 'white',
+      flipped: false,
+      timeControl: control.id,
+    });
+    showToast('Ready for your next online match — select Find Public Match or a 6-digit Friend Room.');
   } else resetGame({ mode: 'local', flipped: false });
 }
 
@@ -3394,20 +4579,38 @@ function applyTheme(theme) {
   try { localStorage.setItem(THEME_KEY, dark ? 'dark' : 'light'); } catch { /* ignore */ }
 }
 
+const BOARD_THEME_LABELS = {
+  classic: 'Classic',
+  medieval: 'Medieval',
+  scifi: 'Sci-Fi',
+  nature: 'Nature',
+  luxury: 'Luxury',
+  fun: 'Fun',
+};
+
 function savedBoardTheme() {
   try {
+    const tabSaved = sessionStorage.getItem(BOARD_THEME_KEY);
+    if (BOARD_THEMES.includes(tabSaved)) return tabSaved;
     const saved = localStorage.getItem(BOARD_THEME_KEY);
     return BOARD_THEMES.includes(saved) ? saved : 'classic';
   } catch { return 'classic'; }
 }
 
-function applyBoardTheme(boardTheme) {
+function applyBoardTheme(boardTheme, notifyUser = false) {
   const theme = BOARD_THEMES.includes(boardTheme) ? boardTheme : 'classic';
   document.body.dataset.boardTheme = theme;
   document.querySelectorAll('#boardStyleChoices [data-board-theme]').forEach((button) => {
     button.classList.toggle('active', button.dataset.boardTheme === theme);
   });
-  try { localStorage.setItem(BOARD_THEME_KEY, theme); } catch { /* ignore */ }
+  try {
+    sessionStorage.setItem(BOARD_THEME_KEY, theme);
+    localStorage.setItem(BOARD_THEME_KEY, theme);
+  } catch { /* ignore */ }
+  if (notifyUser) {
+    const label = BOARD_THEME_LABELS[theme] || capitalize(theme);
+    showToast(`${label} board world applied to your board.`);
+  }
 }
 
 /* ============================================================================
@@ -3507,10 +4710,86 @@ document.querySelector('#headerPlayButton')?.addEventListener('click', () => {
 document.querySelector('#howItWorksButton')?.addEventListener('click', () => {
   switchView('analysis');
 });
-document.querySelector('#googleAuthButton')?.addEventListener('click', handleGoogleAuthClick);
+document.querySelector('#googleAuthIcon')?.addEventListener('click', (event) => {
+  event.preventDefault();
+  event.stopPropagation();
+  document.querySelector('#profilePicFileInput')?.click();
+});
+document.querySelector('#googleAuthIcon')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    event.stopPropagation();
+    document.querySelector('#profilePicFileInput')?.click();
+  }
+});
+document.querySelector('#googleAuthButton')?.addEventListener('click', (event) => {
+  if (event.target.closest('#googleAuthIcon')) return;
+  handleGoogleAuthClick();
+});
 document.querySelector('#historyGoogleSignInBtn')?.addEventListener('click', handleGoogleAuthClick);
+document.querySelector('#bottomPlayerAvatar')?.addEventListener('click', () => {
+  document.querySelector('#profilePicFileInput')?.click();
+});
+document.querySelector('#bottomPlayerAvatar')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    document.querySelector('#profilePicFileInput')?.click();
+  }
+});
+document.querySelector('#profilePicFileInput')?.addEventListener('change', (event) => {
+  const file = event.target?.files?.[0];
+  if (file) {
+    handleProfilePicFileSelection(file);
+    event.target.value = '';
+  }
+});
 
 document.querySelector('#newGameButton').addEventListener('click', restartCurrentGame);
+document.querySelector('#soundToggleButton')?.addEventListener('click', toggleSoundEnabled);
+document.querySelector('#offerDrawButton')?.addEventListener('click', sendOnlineDrawOffer);
+document.querySelector('#offerRematchButton')?.addEventListener('click', sendOnlineRematchOffer);
+document.querySelector('#acceptOnlineOfferBtn')?.addEventListener('click', () => respondToOnlineOffer(true));
+document.querySelector('#declineOnlineOfferBtn')?.addEventListener('click', () => respondToOnlineOffer(false));
+document.querySelector('#modalAcceptRematchBtn')?.addEventListener('click', () => respondToOnlineOffer(true));
+document.querySelector('#modalDeclineRematchBtn')?.addEventListener('click', () => respondToOnlineOffer(false));
+
+document.querySelector('#publicMatchQueueBtn')?.addEventListener('click', () => startOnlineMatch());
+document.querySelector('#createFriendRoomBtn')?.addEventListener('click', () => startPrivateRoomHost());
+document.querySelector('#copyFriendCodeBtn')?.addEventListener('click', copyFriendRoomCode);
+
+document.querySelector('#joinFriendRoomBtn')?.addEventListener('click', () => {
+  const input = document.querySelector('#joinFriendCodeInput');
+  joinPrivateRoomByCode(input?.value || '');
+});
+document.querySelector('#joinFriendCodeInput')?.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') {
+    event.preventDefault();
+    joinPrivateRoomByCode(event.target.value || '');
+  }
+});
+
+document.querySelector('#onlineChatBox')?.addEventListener('click', (event) => {
+  const emojiBtn = event.target.closest('[data-send-emoji]');
+  if (emojiBtn) {
+    sendOnlineChat('emoji', emojiBtn.dataset.sendEmoji);
+    return;
+  }
+  const quickBtn = event.target.closest('[data-quick-chat]');
+  if (quickBtn) {
+    sendOnlineChat('text', quickBtn.dataset.quickChat);
+  }
+});
+
+document.querySelector('#onlineChatForm')?.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const input = document.querySelector('#onlineChatInput');
+  if (!input) return;
+  const val = input.value.trim();
+  if (!val) return;
+  sendOnlineChat('text', val);
+  input.value = '';
+});
+
 document.querySelector('#flipBoardButton').addEventListener('click', () => {
   state.flipped = !state.flipped;
   renderBoard();
@@ -3521,6 +4800,7 @@ document.querySelector('#openReplayButton').addEventListener('click', openReplay
 document.querySelector('#resignButton').addEventListener('click', () => {
   if (state.gameOver) return;
   if (state.mode === 'online' && socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ type: 'resign' }));
+  playChessSound('defeat');
   endGame('You resigned — game ended', otherColor(humanColor()));
 });
 document.querySelector('#cancelQueueButton').addEventListener('click', cancelOnlineSearch);
@@ -3541,13 +4821,16 @@ document.querySelectorAll('[data-promotion-piece]').forEach((button) => button.a
 document.querySelector('#themeToggle').addEventListener('click', () => applyTheme(document.body.classList.contains('dark-theme') ? 'light' : 'dark'));
 document.querySelector('#boardStyleChoices').addEventListener('click', (event) => {
   const button = event.target.closest('#boardStyleChoices [data-board-theme]');
-  if (button) applyBoardTheme(button.dataset.boardTheme);
+  if (button) applyBoardTheme(button.dataset.boardTheme, true);
 });
 document.querySelector('#reviewGameButton').addEventListener('click', () => {
   gameEndModal.classList.add('is-hidden');
   openReplay();
 });
-document.querySelector('#playAgainButton').addEventListener('click', restartCurrentGame);
+document.querySelector('#playAgainButton').addEventListener('click', () => {
+  gameEndModal.classList.add('is-hidden');
+  restartCurrentGame();
+});
 document.querySelector('#replayFirstButton').addEventListener('click', () => { stopReplay(); setReplayIndex(0); });
 document.querySelector('#replayPreviousButton').addEventListener('click', () => { stopReplay(); setReplayIndex(state.replayIndex - 1); });
 document.querySelector('#replayPlayButton').addEventListener('click', toggleReplayPlayback);
@@ -3648,26 +4931,51 @@ function todayIsoDate() {
   return new Date().toISOString().slice(0, 10);
 }
 
+function getLessonMaxMarks(lesson) {
+  return Array.isArray(lesson?.assessment) && lesson.assessment.length > 0 ? lesson.assessment.length : 5;
+}
+
+function getLessonPassMarks(lesson) {
+  return Math.ceil(getLessonMaxMarks(lesson) * 0.8);
+}
+
 function loadAcademyProgress() {
-  const defaultUnlocked = [ALL_ACADEMY_LESSONS[0]?.id || 'm1-l1'];
+  const firstLessonId = ALL_ACADEMY_LESSONS[0]?.id || 'm1-l1';
+  const defaultUnlocked = [firstLessonId];
   try {
     const raw = localStorage.getItem(ACADEMY_PROGRESS_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      const unlockedSet = new Set([...defaultUnlocked, ...(Array.isArray(parsed.unlockedLessons) ? parsed.unlockedLessons : [])]);
-      const completedLessons = parsed.completedLessons && typeof parsed.completedLessons === 'object' ? parsed.completedLessons : {};
-      // Ensure any lesson after a passed lesson is unlocked
-      ALL_ACADEMY_LESSONS.forEach((lesson, idx) => {
-        if (completedLessons[lesson.id]?.passed && ALL_ACADEMY_LESSONS[idx + 1]) {
-          unlockedSet.add(ALL_ACADEMY_LESSONS[idx + 1].id);
+      const completedLessons =
+        parsed.completedLessons && typeof parsed.completedLessons === 'object' ? parsed.completedLessons : {};
+
+      // Enforce strict sequential unlocking: Lesson N+1 unlocks ONLY when Lesson N is passed with >= passMarks (80%)
+      const unlockedSet = new Set(defaultUnlocked);
+      for (let idx = 0; idx < ALL_ACADEMY_LESSONS.length - 1; idx += 1) {
+        const currLesson = ALL_ACADEMY_LESSONS[idx];
+        const nextLesson = ALL_ACADEMY_LESSONS[idx + 1];
+        const rec = completedLessons[currLesson.id];
+        const passThreshold = getLessonPassMarks(currLesson);
+        const isCurrPassed = Boolean(rec?.passed) || Number(rec?.bestMarks) >= passThreshold;
+        if (unlockedSet.has(currLesson.id) && isCurrPassed && nextLesson) {
+          rec.passed = true;
+          unlockedSet.add(nextLesson.id);
+        } else {
+          break;
         }
-      });
+      }
+
+      const unlockedLessons = Array.from(unlockedSet);
+      const validActiveId = unlockedSet.has(parsed.lastActiveLessonId)
+        ? parsed.lastActiveLessonId
+        : unlockedLessons[unlockedLessons.length - 1] || firstLessonId;
+
       return {
-        unlockedLessons: Array.from(unlockedSet),
+        unlockedLessons,
         completedLessons,
         streakDays: Math.max(1, Number(parsed.streakDays) || 1),
         lastStudyDate: parsed.lastStudyDate || todayIsoDate(),
-        lastActiveLessonId: parsed.lastActiveLessonId || defaultUnlocked[0],
+        lastActiveLessonId: validActiveId,
       };
     }
   } catch {
@@ -3678,7 +4986,7 @@ function loadAcademyProgress() {
     completedLessons: {},
     streakDays: 1,
     lastStudyDate: todayIsoDate(),
-    lastActiveLessonId: defaultUnlocked[0],
+    lastActiveLessonId: firstLessonId,
   };
 }
 
@@ -3707,19 +5015,24 @@ function getAcademyLessonById(lessonId) {
 }
 
 function isAcademyLessonUnlocked(lessonId) {
-  return academyProgress.unlockedLessons.includes(lessonId) || Boolean(academyProgress.completedLessons[lessonId]);
+  const idx = ALL_ACADEMY_LESSONS.findIndex((l) => l.id === lessonId);
+  if (idx <= 0) return true;
+  // Every previous lesson up to idx - 1 must be passed with >= passMarks (4/5 or 8/10)
+  for (let i = 0; i < idx; i += 1) {
+    const prevLesson = ALL_ACADEMY_LESSONS[i];
+    const prevRec = academyProgress.completedLessons[prevLesson.id];
+    const prevPassed = Boolean(prevRec?.passed) || Number(prevRec?.bestMarks) >= getLessonPassMarks(prevLesson);
+    if (!prevPassed) return false;
+  }
+  return true;
 }
 
 function getRecommendedAcademyLesson() {
-  // First unlocked lesson that is not yet passed
   for (const lesson of ALL_ACADEMY_LESSONS) {
     if (isAcademyLessonUnlocked(lesson.id) && !academyProgress.completedLessons[lesson.id]?.passed) {
       return lesson;
     }
   }
-  // If all unlocked lessons are passed, return the last lesson or next sequential
-  const lastCompletedIdx = ALL_ACADEMY_LESSONS.findIndex((l) => !academyProgress.completedLessons[l.id]?.passed);
-  if (lastCompletedIdx >= 0) return ALL_ACADEMY_LESSONS[lastCompletedIdx];
   return ALL_ACADEMY_LESSONS[ALL_ACADEMY_LESSONS.length - 1];
 }
 
@@ -3894,19 +5207,19 @@ function renderAcademyDashboard() {
   const totalLessons = ALL_ACADEMY_LESSONS.length;
   const completedEntries = Object.entries(academyProgress.completedLessons);
   const passedCount = completedEntries.filter(([, data]) => data?.passed).length;
-  const totalPossibleMarks = totalLessons * 5;
+  const totalPossibleMarks = ALL_ACADEMY_LESSONS.reduce((sum, lesson) => sum + getLessonMaxMarks(lesson), 0);
   const earnedMarks = ALL_ACADEMY_LESSONS.reduce(
     (sum, lesson) => sum + (Number(academyProgress.completedLessons[lesson.id]?.bestMarks) || 0),
     0
   );
   const testedLessonsCount = completedEntries.length;
-  const avgMarks = testedLessonsCount
-    ? (
-        completedEntries.reduce((sum, [, data]) => sum + (Number(data?.bestMarks) || 0), 0) /
-        testedLessonsCount
-      ).toFixed(1)
-    : null;
-  const avgPct = testedLessonsCount ? Math.round(((Number(avgMarks) || 0) / 5) * 100) : 0;
+  const testedPossibleMarks = completedEntries.reduce((sum, [id]) => {
+    const l = getAcademyLessonById(id);
+    return sum + getLessonMaxMarks(l);
+  }, 0);
+  const testedEarnedMarks = completedEntries.reduce((sum, [, data]) => sum + (Number(data?.bestMarks) || 0), 0);
+  const avgPct = testedPossibleMarks > 0 ? Math.round((testedEarnedMarks / testedPossibleMarks) * 100) : 0;
+  const avgMarks = testedLessonsCount ? ((avgPct / 100) * 5).toFixed(1) : null;
 
   const recommended = getRecommendedAcademyLesson();
   const currentModule = ACADEMY_MODULES.find((m) => m.id === recommended.moduleId) || ACADEMY_MODULES[0];
@@ -3939,21 +5252,22 @@ function renderAcademyDashboard() {
   if (statTotalMarksEl) statTotalMarksEl.textContent = `${earnedMarks} / ${totalPossibleMarks} Marks`;
   if (statAvgMarksEl) {
     statAvgMarksEl.textContent = avgMarks
-      ? `Average score: ${avgMarks} / 5.0 (${avgPct}%) across ${testedLessonsCount} tested lesson${testedLessonsCount === 1 ? '' : 's'}`
-      : 'Average score: — / 5.0 (Take your first 5-mark lesson test)';
+      ? `Average accuracy: ${avgPct}% (${avgMarks} / 5.0 eq.) across ${testedLessonsCount} tested lesson${testedLessonsCount === 1 ? '' : 's'}`
+      : 'Average score: — / 5.0 (Take your first lesson test)';
   }
   if (statStreakEl) {
     const days = academyProgress.streakDays || 1;
     statStreakEl.textContent = `${days} Day${days === 1 ? '' : 's'} Active Streak`;
   }
   if (statUnlockedEl) {
-    statUnlockedEl.textContent = `${academyProgress.unlockedLessons.length} of ${totalLessons} lessons unlocked · Score 4/5+ to advance`;
+    const unlockedCount = ALL_ACADEMY_LESSONS.filter((l) => isAcademyLessonUnlocked(l.id)).length;
+    statUnlockedEl.textContent = `${unlockedCount} of ${totalLessons} lessons unlocked · Score 4/5+ to advance`;
   }
 
   // Weak topics radar
   const weakLessons = ALL_ACADEMY_LESSONS.filter((lesson) => {
     const rec = academyProgress.completedLessons[lesson.id];
-    return rec && Number(rec.bestMarks) <= 3;
+    return rec && Number(rec.bestMarks) < getLessonPassMarks(lesson);
   });
   if (weakLessons.length > 0) {
     if (statWeakHeadlineEl) statWeakHeadlineEl.textContent = `${weakLessons.length} Topic${weakLessons.length === 1 ? '' : 's'} Need Revision`;
@@ -3962,10 +5276,10 @@ function renderAcademyDashboard() {
     }
   } else if (testedLessonsCount > 0) {
     if (statWeakHeadlineEl) statWeakHeadlineEl.textContent = 'Strong Mastery';
-    if (statWeakListEl) statWeakListEl.textContent = 'All tested lessons passed with 4/5 or 5/5 marks!';
+    if (statWeakListEl) statWeakListEl.textContent = 'All tested lessons passed with 80%+ mastery marks!';
   } else {
     if (statWeakHeadlineEl) statWeakHeadlineEl.textContent = 'All Clear';
-    if (statWeakListEl) statWeakListEl.textContent = 'Complete 5-mark lesson tests to spot topics needing revision.';
+    if (statWeakListEl) statWeakListEl.textContent = 'Complete lesson tests to spot topics needing revision.';
   }
 
   // Module filters
@@ -3990,6 +5304,7 @@ function renderAcademyDashboard() {
         (sum, l) => sum + (Number(academyProgress.completedLessons[l.id]?.bestMarks) || 0),
         0
       );
+      const modPossibleMarks = mod.lessons.reduce((sum, l) => sum + getLessonMaxMarks(l), 0);
 
       const lessonsHtml = mod.lessons
         .map((lesson) => {
@@ -3998,15 +5313,37 @@ function renderAcademyDashboard() {
           const passed = Boolean(record?.passed);
           const bestMarks = record?.bestMarks ?? null;
           const isRecommended = recommended.id === lesson.id;
+          const maxMarks = getLessonMaxMarks(lesson);
+          const passMarks = getLessonPassMarks(lesson);
 
-          let statusBadge = '<span class="academy-lesson-badge badge-locked">🔒 Locked · Pass previous test (4/5+)</span>';
+          let statusBadge = '<span class="academy-lesson-badge badge-locked">🔒 Locked · Pass Previous (4/5+)</span>';
           if (passed) {
-            statusBadge = `<span class="academy-lesson-badge badge-passed">✓ Passed · Best: ${bestMarks}/5 Marks</span>`;
-          } else if (bestMarks !== null) {
-            statusBadge = `<span class="academy-lesson-badge badge-revision">↻ Revision Needed · Best: ${bestMarks}/5 Marks</span>`;
+            statusBadge = `<span class="academy-lesson-badge badge-passed">✓ Passed · ${bestMarks}/${maxMarks} Marks</span>`;
+          } else if (unlocked && bestMarks !== null) {
+            statusBadge = `<span class="academy-lesson-badge badge-revision">↻ Retry · Best: ${bestMarks}/${maxMarks} (Need ${passMarks}/${maxMarks})</span>`;
           } else if (unlocked) {
-            statusBadge = `<span class="academy-lesson-badge badge-unlocked">${isRecommended ? '★ Up Next · Available' : 'Available to Start'}</span>`;
+            statusBadge = `<span class="academy-lesson-badge badge-unlocked">${isRecommended ? '★ Up Next · Unlocked' : 'Unlocked · Ready'}</span>`;
           }
+
+          const testBtnLabel =
+            maxMarks === 10
+              ? `10-Mark Test (${bestMarks !== null ? `${bestMarks}/10` : '10 Qs'})`
+              : `${maxMarks}-Mark Test (${bestMarks !== null ? `${bestMarks}/${maxMarks}` : `${passMarks}/${maxMarks} to Pass`})`;
+
+          const actionsHtml = unlocked
+            ? `
+                <button type="button" class="button button-primary academy-open-lesson-btn" data-open-lesson="${lesson.id}">
+                  ${passed ? 'Review Lesson →' : 'Start Lesson →'}
+                </button>
+                <button type="button" class="button button-quiet academy-open-test-btn" data-open-lesson-test="${lesson.id}">
+                  ${testBtnLabel}
+                </button>
+              `
+            : `
+                <button type="button" class="button button-locked academy-open-lesson-btn" data-open-lesson="${lesson.id}">
+                  🔒 Locked · Score 4/5 on Previous Lesson
+                </button>
+              `;
 
           return `
             <article class="academy-lesson-card ${passed ? 'is-passed' : unlocked ? 'is-unlocked' : 'is-locked'} ${isRecommended ? 'is-recommended' : ''}">
@@ -4019,19 +5356,12 @@ function renderAcademyDashboard() {
               <div class="academy-lesson-meta">
                 <span>4 Interactive Stages</span>
                 <span>•</span>
-                <span>${lesson.practice.length} Guided Board Exercises</span>
+                <span>${lesson.practice.length} Board Exercises</span>
                 <span>•</span>
-                <span>5-Mark Mastery Test</span>
+                <span>${maxMarks === 10 ? `10-Mark Test (10 Qs · Pass: ${passMarks}/10)` : `${maxMarks}-Mark Test (Pass: ${passMarks}/${maxMarks})`}</span>
               </div>
               <div class="academy-lesson-actions">
-                <button type="button" class="button ${isRecommended || unlocked ? 'button-primary' : 'button-quiet'} academy-open-lesson-btn" data-open-lesson="${lesson.id}">
-                  ${passed ? 'Review Lesson & Retake Test' : unlocked ? 'Start Interactive Lesson →' : 'Preview Lesson (Practice Mode)'}
-                </button>
-                ${
-                  record
-                    ? `<button type="button" class="button button-quiet academy-open-test-btn" data-open-lesson-test="${lesson.id}">5-Mark Test (${bestMarks}/5)</button>`
-                    : ''
-                }
+                ${actionsHtml}
               </div>
             </article>
           `;
@@ -4048,7 +5378,7 @@ function renderAcademyDashboard() {
             </div>
             <div class="academy-module-progress-pill">
               <strong>${modPassed} / ${modTotal} Lessons Passed</strong>
-              <span>${modMarks} / ${modTotal * 5} Marks Earned</span>
+              <span>${modMarks} / ${modPossibleMarks} Marks Earned</span>
             </div>
           </div>
           <div class="academy-lessons-row">
@@ -4062,6 +5392,13 @@ function renderAcademyDashboard() {
 
 function openAcademyLesson(lessonId, initialStage = 'intro') {
   const lesson = getAcademyLessonById(lessonId);
+  if (!isAcademyLessonUnlocked(lesson.id)) {
+    const recLesson = getRecommendedAcademyLesson();
+    const recMax = getLessonMaxMarks(recLesson);
+    const recPass = getLessonPassMarks(recLesson);
+    showToast(`🔒 Locked! Complete "${recLesson.title}" and pass its ${recMax}-Mark Test with at least ${recPass}/${recMax} marks first.`);
+    return false;
+  }
   academyUI.mode = 'lesson';
   academyUI.activeLessonId = lesson.id;
   academyUI.activeStage = initialStage;
@@ -4082,6 +5419,7 @@ function openAcademyLesson(lessonId, initialStage = 'intro') {
 
   renderAcademyView();
   window.scrollTo({ top: 0, behavior: 'smooth' });
+  return true;
 }
 
 function switchAcademyStage(stageName) {
@@ -4096,6 +5434,7 @@ function renderAcademyLessonWorkspace() {
   const kickerEl = document.querySelector('#academyActiveModuleKicker');
   const titleEl = document.querySelector('#academyActiveLessonTitle');
   const bestBadgeEl = document.querySelector('#academyCurrentLessonBestBadge');
+  const maxMarks = getLessonMaxMarks(lesson);
 
   if (kickerEl) kickerEl.textContent = `${lesson.moduleTitle} · Lesson ${lesson.lessonNumber}`;
   if (titleEl) titleEl.textContent = lesson.title;
@@ -4103,10 +5442,10 @@ function renderAcademyLessonWorkspace() {
   const rec = academyProgress.completedLessons[lesson.id];
   if (bestBadgeEl) {
     if (rec) {
-      bestBadgeEl.textContent = `Best Score: ${rec.bestMarks}/5 (${rec.passed ? 'Passed' : 'Revision'})`;
+      bestBadgeEl.textContent = `Best Score: ${rec.bestMarks}/${maxMarks} (${rec.passed ? 'Passed' : 'Revision'})`;
       bestBadgeEl.className = `academy-lesson-score-pill ${rec.passed ? 'is-passed' : 'is-revision'}`;
     } else {
-      bestBadgeEl.textContent = 'Not tested yet (0/5)';
+      bestBadgeEl.textContent = `Not tested yet (0/${maxMarks})`;
       bestBadgeEl.className = 'academy-lesson-score-pill';
     }
   }
@@ -4190,9 +5529,9 @@ function renderAcademyIntroStage(lesson) {
   `;
 
   setAcademyTutorFeedback(
-    'Personal Chess Tutor · Interactive Exploration',
-    'Try clicking any piece on the chessboard!',
-    'When you click a piece on the board on the left, I will highlight all of its legal squares and explain how it moves in this position.',
+    'Personal Chess Tutor · Interactive Board',
+    'Click any piece on the chessboard!',
+    'Tap any piece on the left board to highlight its legal moves and see how it works.',
     'neutral'
   );
 
@@ -4265,9 +5604,9 @@ function renderAcademyDemoStage(lesson) {
   `;
 
   setAcademyTutorFeedback(
-    `Board Demonstration ${safeIndex + 1} of ${demos.length}`,
+    `Board Demo ${safeIndex + 1} of ${demos.length}`,
     activeDemo.title,
-    'Look at the glowing highlighted squares on the chessboard. You can also click any piece on the board to see all of its legal moves!',
+    'Watch the highlighted squares on the board, or click any piece to see its legal moves.',
     'neutral'
   );
 
@@ -4395,11 +5734,11 @@ function renderAcademyPracticeStage(lesson) {
     );
   } else {
     setAcademyTutorFeedback(
-      'Your Turn on the Chessboard',
-      'Make your move on the board to test your understanding',
+      'Your Turn on the Board',
+      'Solve this challenge on the chessboard',
       activePractice.type === 'click-square'
-        ? 'Tap the square on the chessboard that answers the challenge above. Need a nudge? Click "Ask Personal Tutor for a Hint".'
-        : 'Select the piece you want to move on the chessboard, then tap its destination square.',
+        ? 'Click the target square on the board, or press "Ask Personal Tutor for a Hint".'
+        : 'Click your piece on the board, then click its target destination square.',
       'neutral'
     );
   }
@@ -4421,13 +5760,15 @@ function renderAcademyAssessmentStage(lesson) {
 
   const asm = academyUI.assessment;
   const questions = lesson.assessment || [];
+  const maxMarks = getLessonMaxMarks(lesson);
+  const passMarks = getLessonPassMarks(lesson);
 
-  // Case A: Assessment not started yet -> Show Lesson Summary + Start 5-Mark Test CTA
+  // Case A: Assessment not started yet -> Show Lesson Summary + Start Test CTA
   if (!asm.started && !asm.finished) {
     loadAcademyBoardPosition(lesson.initialFen, lesson.highlightSquares || []);
     setAcademyBanner(
-      'Stage 4 · Summary & 5-Mark Mastery Test',
-      'Review the key takeaways below, then start your 5-Mark Assessment!'
+      `Stage 4 · Summary & ${maxMarks}-Mark Mastery Test (${maxMarks} Qs)`,
+      `Review the key takeaways below, then start your ${maxMarks}-Mark Assessment!`
     );
 
     const summaryListHtml = (lesson.summary || [])
@@ -4446,9 +5787,9 @@ function renderAcademyAssessmentStage(lesson) {
               .reverse()
               .map(
                 (att, i) =>
-                  `<span class="academy-attempt-chip ${att.marks >= 4 ? 'pass' : 'retry'}">Attempt #${
+                  `<span class="academy-attempt-chip ${att.marks >= passMarks ? 'pass' : 'retry'}">Attempt #${
                     existingRecord.attempts.length - i
-                  }: ${att.marks}/5 (${att.percentage}%)</span>`
+                  }: ${att.marks}/${maxMarks} (${att.percentage}%)</span>`
               )
               .join('')}
           </div>
@@ -4458,7 +5799,7 @@ function renderAcademyAssessmentStage(lesson) {
 
     stageContent.innerHTML = `
       <div class="academy-stage-panel">
-        <div class="academy-stage-eyebrow">Stage 4 of 4 · Lesson Summary &amp; 5-Mark Assessment</div>
+        <div class="academy-stage-eyebrow">Stage 4 of 4 · Lesson Summary &amp; ${maxMarks}-Mark Assessment (${maxMarks} Qs)</div>
         <div class="academy-summary-box">
           <h4>Key Takeaways from ${escapeHtml(lesson.title)}</h4>
           <ul class="academy-summary-list">
@@ -4467,17 +5808,17 @@ function renderAcademyAssessmentStage(lesson) {
         </div>
 
         <div class="academy-assessment-launch-card">
-          <div class="academy-launch-badge">5-MARK LESSON ASSESSMENT · 1 MARK PER QUESTION</div>
-          <h4>Ready to test your skills and unlock the next lesson?</h4>
-          <p>You will answer <strong>5 interactive questions</strong> (mixing multiple-choice questions and live chessboard challenges). Each correct answer awards <strong>1 Mark</strong>.</p>
+          <div class="academy-launch-badge">${maxMarks}-MARK LESSON ASSESSMENT (${maxMarks} Qs) · 1 MARK PER QUESTION</div>
+          <h4>Ready to test your skills and ${lesson.id === 'm6-l2' ? 'graduate from the Academy' : 'unlock the next lesson'}?</h4>
+          <p>You will answer <strong>${maxMarks} interactive questions</strong> (mixing multiple-choice questions and live chessboard challenges). Each correct answer awards <strong>1 Mark</strong>.</p>
           <ul class="academy-grading-rules">
-            <li><span class="grade-dot excel"></span><strong>5 / 5 Marks (100%):</strong> Excellent Mastery — Unlocks next lesson</li>
-            <li><span class="grade-dot pass"></span><strong>4 / 5 Marks (80%):</strong> Passed — Unlocks next lesson</li>
-            <li><span class="grade-dot rev"></span><strong>3 / 5 or below (≤ 60%):</strong> Revision Recommended — Unlimited retries</li>
+            <li><span class="grade-dot excel"></span><strong>${maxMarks} / ${maxMarks} Marks (100%):</strong> Excellent Mastery — ${lesson.id === 'm6-l2' ? 'Academy Graduation' : 'Unlocks next lesson'}</li>
+            <li><span class="grade-dot pass"></span><strong>${passMarks} / ${maxMarks} Marks (80%+):</strong> Passed — ${lesson.id === 'm6-l2' ? 'Academy Graduation' : 'Unlocks next lesson'}</li>
+            <li><span class="grade-dot rev"></span><strong>${passMarks - 1} / ${maxMarks} or below (≤ ${Math.round(((passMarks - 1) / maxMarks) * 100)}%):</strong> Revision Recommended — Unlimited retries</li>
           </ul>
           ${attemptHistoryHtml}
           <button type="button" class="button button-primary academy-start-test-btn" id="academyStartAssessmentBtn">
-            Start 5-Mark Assessment Now <span>→</span>
+            Start ${maxMarks}-Mark Assessment (${maxMarks} Qs) Now <span>→</span>
           </button>
         </div>
       </div>
@@ -4486,20 +5827,20 @@ function renderAcademyAssessmentStage(lesson) {
     setAcademyTutorFeedback(
       'Personal Chess Tutor · Assessment Briefing',
       'Review the summary points above before starting',
-      'During the 5-mark test, some questions will ask you to play a move or click a square directly on the chessboard on the left!',
+      `During the ${maxMarks}-mark test (${maxMarks} Qs), some questions will ask you to play a move or click a square directly on the chessboard on the left!`,
       'neutral'
     );
 
     updateAcademyStageFooter(
       '← Stage 3: Guided Practice',
       () => switchAcademyStage('practice'),
-      'Start 5-Mark Assessment <span>→</span>',
+      `Start ${maxMarks}-Mark Assessment <span>→</span>`,
       () => startAcademyAssessment()
     );
     return;
   }
 
-  // Case B: Assessment in progress (Questions 1 to 5)
+  // Case B: Assessment in progress (Questions 1 to maxMarks)
   if (asm.started && !asm.finished) {
     const qIndex = Math.max(0, Math.min(questions.length - 1, asm.currentIndex));
     const question = questions[qIndex];
@@ -4511,7 +5852,7 @@ function renderAcademyAssessmentStage(lesson) {
     }
 
     setAcademyBanner(
-      `5-Mark Test · Question ${qIndex + 1} of ${questions.length} (1 Mark)`,
+      `${maxMarks}-Mark Test · Question ${qIndex + 1} of ${questions.length} (1 Mark)`,
       question.prompt
     );
 
@@ -4578,7 +5919,7 @@ function renderAcademyAssessmentStage(lesson) {
       ? `
         <div class="academy-q-next-row">
           <button type="button" class="button button-primary" id="academyNextQuestionBtn">
-            ${qIndex < questions.length - 1 ? `Next Question (Q${qIndex + 2} of ${questions.length}) →` : 'Complete & Grade 5-Mark Test →'}
+            ${qIndex < questions.length - 1 ? `Next Question (Q${qIndex + 2} of ${questions.length}) →` : `Complete & Grade ${maxMarks}-Mark Test →`}
           </button>
         </div>
       `
@@ -4598,12 +5939,12 @@ function renderAcademyAssessmentStage(lesson) {
 
     if (!asm.answeredCurrent) {
       setAcademyTutorFeedback(
-        `5-Mark Assessment · Question ${qIndex + 1} of 5`,
+        `${maxMarks}-Mark Assessment · Question ${qIndex + 1} of ${questions.length}`,
         question.type === 'mcq'
           ? 'Select the best answer from the choices above'
           : 'Complete this 1-mark challenge directly on the chessboard!',
         question.type === 'mcq'
-          ? 'Each question is worth 1 mark toward your 5-mark total.'
+          ? `Each question is worth 1 mark toward your ${maxMarks}-mark total.`
           : 'Interact with the chessboard on the left to submit your answer for this question.',
         'neutral'
       );
@@ -4619,7 +5960,7 @@ function renderAcademyAssessmentStage(lesson) {
       asm.answeredCurrent
         ? qIndex < questions.length - 1
           ? `Question ${qIndex + 2} <span>→</span>`
-          : 'View Final 5-Mark Results <span>→</span>'
+          : `View Final ${maxMarks}-Mark Results <span>→</span>`
         : 'Answer Question Above to Continue',
       () => {
         if (asm.answeredCurrent) advanceAcademyAssessmentQuestion();
@@ -4628,14 +5969,15 @@ function renderAcademyAssessmentStage(lesson) {
     return;
   }
 
-  // Case C: Assessment Finished -> Render 5-Mark Results Report, Explanations, Attempt Log & Next Lesson Unlock
+  // Case C: Assessment Finished -> Render Results Report, Explanations, Attempt Log & Next Lesson Unlock
   if (asm.finished && asm.resultReport) {
     const report = asm.resultReport;
+    const reportMax = report.maxMarks || maxMarks;
     const lessonIdx = ALL_ACADEMY_LESSONS.findIndex((l) => l.id === lesson.id);
     const nextLesson = ALL_ACADEMY_LESSONS[lessonIdx + 1] || null;
 
     setAcademyBanner(
-      `Assessment Complete · ${report.totalMarks} / ${report.maxMarks} Marks (${report.percentage}%)`,
+      `Assessment Complete · ${report.totalMarks} / ${reportMax} Marks (${report.percentage}%)`,
       report.gradeLabel
     );
 
@@ -4664,9 +6006,9 @@ function renderAcademyAssessmentStage(lesson) {
             .reverse()
             .map(
               (a, idx) =>
-                `<span class="academy-attempt-chip ${a.marks >= 4 ? 'pass' : 'retry'}">Attempt #${
+                `<span class="academy-attempt-chip ${a.marks >= passMarks ? 'pass' : 'retry'}">Attempt #${
                   rec.attempts.length - idx
-                }: ${a.marks}/5 (${a.percentage}%)</span>`
+                }: ${a.marks}/${reportMax} (${a.percentage}%)</span>`
             )
             .join('')
         : '';
@@ -4675,24 +6017,24 @@ function renderAcademyAssessmentStage(lesson) {
       <div class="academy-stage-panel">
         <div class="academy-results-banner status-${escapeHtml(report.status)}">
           <div class="results-score-circle">
-            <strong>${report.totalMarks}<span>/5</span></strong>
+            <strong>${report.totalMarks}<span>/${reportMax}</span></strong>
             <small>${report.percentage}%</small>
           </div>
           <div class="results-banner-copy">
-            <span class="section-kicker">5-Mark Assessment Official Result</span>
+            <span class="section-kicker">${reportMax}-Mark Assessment Official Result</span>
             <h4>${escapeHtml(report.gradeLabel)}</h4>
             <p>${
               report.passed
                 ? nextLesson
-                  ? `Congratulations! You scored ${report.totalMarks}/5 Marks (${report.percentage}%) and unlocked "${nextLesson.title}"!`
-                  : `Congratulations! You graduated from the final lesson of the Knightfall Chess Academy with ${report.totalMarks}/5 Marks!`
-                : `You scored ${report.totalMarks}/5 Marks (${report.percentage}%). Review the explanations below and retry the assessment to score 4/5 or 5/5 and unlock the next lesson!`
+                  ? `Congratulations! You scored ${report.totalMarks}/${reportMax} Marks (${report.percentage}%) and unlocked "${nextLesson.title}"!`
+                  : `Congratulations! You graduated from the final lesson of the Knightfall Chess Academy with ${report.totalMarks}/${reportMax} Marks!`
+                : `You scored ${report.totalMarks}/${reportMax} Marks (${report.percentage}%). Review the explanations below and retry the assessment to score ${passMarks}/${reportMax}+ and ${nextLesson ? 'unlock the next lesson' : 'graduate'}!`
             }</p>
           </div>
         </div>
 
         <div class="academy-results-actions">
-          <button type="button" class="button button-quiet" id="academyRetryAssessmentBtn">↻ Retry 5-Mark Test</button>
+          <button type="button" class="button button-quiet" id="academyRetryAssessmentBtn">↻ Retry ${reportMax}-Mark Test</button>
           <button type="button" class="button button-quiet" id="academyReviewLessonBtn">📖 Review Lesson &amp; Demo</button>
           ${
             nextLesson && (report.passed || isAcademyLessonUnlocked(nextLesson.id))
@@ -4716,16 +6058,16 @@ function renderAcademyAssessmentStage(lesson) {
     `;
 
     setAcademyTutorFeedback(
-      `Assessment Graded · ${report.totalMarks}/5 Marks (${report.percentage}%)`,
+      `Assessment Graded · ${report.totalMarks}/${reportMax} Marks (${report.percentage}%)`,
       report.gradeLabel,
       report.passed
         ? 'Outstanding! Your progress has been saved to your Academy Dashboard and the next lesson is unlocked.'
-        : 'Take a moment to read the question explanations above, then click "Retry 5-Mark Test" whenever you are ready.',
+        : `Take a moment to read the question explanations above, then click "Retry ${reportMax}-Mark Test" whenever you are ready.`,
       report.passed ? 'success' : 'error'
     );
 
     updateAcademyStageFooter(
-      '← Retry 5-Mark Test',
+      `← Retry ${reportMax}-Mark Test`,
       () => startAcademyAssessment(),
       nextLesson && (report.passed || isAcademyLessonUnlocked(nextLesson.id))
         ? `Continue to Lesson ${nextLesson.lessonNumber} <span>→</span>`
@@ -4790,6 +6132,8 @@ async function advanceAcademyAssessmentQuestion() {
   const lesson = getAcademyLessonById(academyUI.activeLessonId);
   const asm = academyUI.assessment;
   const questions = lesson.assessment || [];
+  const maxMarks = getLessonMaxMarks(lesson);
+  const passMarks = getLessonPassMarks(lesson);
 
   if (asm.currentIndex < questions.length - 1) {
     asm.currentIndex += 1;
@@ -4798,9 +6142,10 @@ async function advanceAcademyAssessmentQuestion() {
     return;
   }
 
-  // Finalize 5-Mark Assessment & validate with backend API /api/academy/validate-assessment
+  // Finalize Assessment & validate with backend API /api/academy/validate-assessment
   const payload = {
     lessonId: lesson.id,
+    maxMarks,
     answers: asm.answers.map((a) => ({
       questionId: a.questionId,
       isCorrect: a.isCorrect,
@@ -4822,15 +6167,14 @@ async function advanceAcademyAssessmentQuestion() {
   }
 
   const totalMarks = asm.answers.reduce((sum, a) => sum + (a.isCorrect ? 1 : 0), 0);
-  const maxMarks = 5;
   const percentage = Math.round((totalMarks / maxMarks) * 100);
-  const passed = totalMarks >= 4;
-  const status = totalMarks === 5 ? 'excellent' : totalMarks === 4 ? 'passed' : 'revision_recommended';
+  const passed = totalMarks >= passMarks;
+  const status = totalMarks === maxMarks ? 'excellent' : passed ? 'passed' : 'revision_recommended';
   const gradeLabel =
-    totalMarks === 5
-      ? 'Excellent Mastery (5/5)'
-      : totalMarks === 4
-        ? 'Passed (4/5)'
+    totalMarks === maxMarks
+      ? `Excellent Mastery (${totalMarks}/${maxMarks})`
+      : passed
+        ? `Passed (${totalMarks}/${maxMarks})`
         : 'Revision Recommended (Retry Available)';
 
   asm.resultReport = serverReport || {
@@ -4883,12 +6227,12 @@ function explainPieceMovementForTutor(pieceChar, sqName, legalMovesCount) {
   const color = colorOf(pieceChar) === 'white' ? 'White' : 'Black';
   const kind = pieceChar.toLowerCase();
   const descriptions = {
-    p: `${color} Pawn on ${sqName.toUpperCase()}: Moves forward 1 square (or 2 from its starting rank) and captures 1 square diagonally forward. It currently has ${legalMovesCount} legal move${legalMovesCount === 1 ? '' : 's'}.`,
-    r: `${color} Rook on ${sqName.toUpperCase()}: Moves any number of open squares horizontally along its rank or vertically along its file (worth 5 points). It currently controls ${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'}.`,
-    n: `${color} Knight on ${sqName.toUpperCase()}: Jumps in an "L-shape" (2 squares one way + 1 square perpendicular) and can leap over other pieces (worth 3 points). It currently has ${legalMovesCount} legal jump${legalMovesCount === 1 ? '' : 's'}.`,
-    b: `${color} Bishop on ${sqName.toUpperCase()}: Glides diagonally any number of open squares while staying on its square color (worth 3 points). It currently reaches ${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'}.`,
-    q: `${color} Queen on ${sqName.toUpperCase()}: Combines the Rook and Bishop to move along ranks, files, and diagonals (worth 9 points). She currently commands ${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'}.`,
-    k: `${color} King on ${sqName.toUpperCase()}: Steps 1 square in any direction (and can castle once per game) but can never step onto an attacked square. He currently has ${legalMovesCount} legal step${legalMovesCount === 1 ? '' : 's'}.`,
+    p: `${color} Pawn on ${sqName.toUpperCase()}: Moves 1 square forward (2 from start) and captures diagonally. (${legalMovesCount} legal move${legalMovesCount === 1 ? '' : 's'})`,
+    r: `${color} Rook on ${sqName.toUpperCase()}: Slides straight along ranks and files (5 pts). (${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'})`,
+    n: `${color} Knight on ${sqName.toUpperCase()}: Jumps in an L-shape (2+1) and leaps over pieces (3 pts). (${legalMovesCount} legal jump${legalMovesCount === 1 ? '' : 's'})`,
+    b: `${color} Bishop on ${sqName.toUpperCase()}: Glides diagonally on its square color (3 pts). (${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'})`,
+    q: `${color} Queen on ${sqName.toUpperCase()}: Combines Rook + Bishop lines in any direction (9 pts). (${legalMovesCount} legal square${legalMovesCount === 1 ? '' : 's'})`,
+    k: `${color} King on ${sqName.toUpperCase()}: Steps 1 square safely in any direction. (${legalMovesCount} legal step${legalMovesCount === 1 ? '' : 's'})`,
   };
   return descriptions[kind] || `${color} piece on ${sqName.toUpperCase()}`;
 }
@@ -5310,8 +6654,8 @@ document.querySelector('#academyView')?.addEventListener('click', (event) => {
 
   const openTestBtn = event.target.closest('[data-open-lesson-test]');
   if (openTestBtn) {
-    openAcademyLesson(openTestBtn.dataset.openLessonTest, 'assessment');
-    startAcademyAssessment();
+    const opened = openAcademyLesson(openTestBtn.dataset.openLessonTest, 'assessment');
+    if (opened) startAcademyAssessment();
     return;
   }
 
@@ -5405,6 +6749,7 @@ document.querySelector('#academyView')?.addEventListener('click', (event) => {
 
 applyTheme(savedTheme());
 applyBoardTheme(savedBoardTheme());
+applySoundToggleUI();
 setupHeroKnight3D();
 resetGame({ mode: 'local', flipped: false });
 renderMatchHistoryDashboard();

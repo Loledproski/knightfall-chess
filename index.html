@@ -11,7 +11,7 @@
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:opsz,wght@9..40,400;9..40,500;9..40,600;9..40,700&family=Fraunces:opsz,wght@9..144,600;9..144,700&display=swap" rel="stylesheet" />
-    <link rel="stylesheet" href="/styles.css" />
+    <link rel="stylesheet" href="/styles.css?v=6" />
     <script type="importmap">
       {
         "imports": {
@@ -40,10 +40,15 @@
         <a href="/academy" class="nav-link" data-route="academy">Chess Academy</a>
       </nav>
       <div class="header-actions">
-        <button id="googleAuthButton" class="auth-button" type="button" aria-label="Sign in with Google">
-          <span id="googleAuthIcon" class="auth-icon" aria-hidden="true">G</span>
-          <span id="googleAuthLabel">Sign in with Google</span>
-        </button>
+        <div class="auth-profile-group">
+          <button id="googleAuthButton" class="auth-button" type="button" aria-label="Sign in with Google">
+            <span id="googleAuthIcon" class="auth-icon" role="button" tabindex="0" title="Click to change profile picture" aria-label="Change profile picture">
+              <img id="headerAvatarImg" class="avatar-img" src="/assets/aistudio/image_5c1d42c3.png" alt="Profile avatar" />
+            </span>
+            <span id="googleAuthLabel">Sign in with Google</span>
+          </button>
+          <input id="profilePicFileInput" type="file" accept="image/*" class="is-hidden" />
+        </div>
         <button id="themeToggle" class="theme-toggle" type="button" aria-label="Switch to dark mode" aria-pressed="false">
           <span id="themeToggleIcon" aria-hidden="true">&#9790;</span>
           <span id="themeToggleLabel">Dark</span>
@@ -60,14 +65,14 @@
         <section class="hero" id="vision">
           <div class="hero-grid">
             <div class="hero-content">
-              <div class="eyebrow">Chess with clarity · 3D interactive studio</div>
+              <div class="eyebrow">Chess with clarity · Precision 2D Arena &amp; Stockfish 18 Studio</div>
               <h1>Play the move.<br /><em>Know the story.</em></h1>
               <p class="hero-copy">A focused chess platform with dedicated workspaces for live play, interactive Chess Academy lessons, and deep Stockfish syntax analysis—plus cloud-synced match history separated by AI rivals and online opponents.</p>
               <div class="hero-actions">
                 <button id="heroPlayAIButton" class="button button-primary" type="button">Play the AI <span>→</span></button>
-                <button id="heroPlayButton" class="button button-secondary" type="button">Online match <span>↗</span></button>
-                <button class="button button-secondary" type="button" data-route="academy">Chess Academy <span>→</span></button>
-                <button id="howItWorksButton" class="button button-quiet" type="button">Open Analysis Studio <span>→</span></button>
+                <button id="heroPlayButton" class="button button-primary" type="button">Online match <span>→</span></button>
+                <button class="button button-primary" type="button" data-route="academy">Chess Academy <span>→</span></button>
+                <button id="howItWorksButton" class="button button-primary" type="button">Open Analysis Studio <span>→</span></button>
               </div>
               <div class="hero-footnote">Dedicated Play &amp; Analysis workspaces · Mobile-friendly 2D board · Real Stockfish 18 engine</div>
             </div>
@@ -79,7 +84,6 @@
                 <span class="knight-plinth" aria-hidden="true"></span>
                 <span class="knight-halo" aria-hidden="true"></span>
                 <div id="heroKnightCanvasMount" class="knight-canvas-mount"></div>
-                <span class="knight-tip" id="knightThemeReadout">Drag 360° · Shift-drag to move · Click to spin</span>
               </div>
             </div>
           </div>
@@ -89,17 +93,17 @@
           <article>
             <span>01. Dedicated Play Arena</span>
             <h3>Flat, touch-accurate 2D board</h3>
-            <p>Play comfortably on phone or desktop with a zero-distortion flat 2D chessboard, varied low-Elo AI opening repertoires, or real-time online matchmaking.</p>
+            <p>Play smoothly on phone or desktop against calibrated AI rivals or live online players on a zero-distortion 2D board.</p>
           </article>
           <article>
             <span>02. Copy FEN &amp; Copy PGN</span>
             <h3>Portable board &amp; game notation</h3>
-            <p><strong>Copy FEN</strong> (Forsyth–Edwards Notation) copies a single-line snapshot of an exact board position so you can resume or analyze from that moment anywhere. <strong>Copy PGN</strong> (Portable Game Notation) copies the complete move-by-move game transcript (`1. e4 e5…`) to share or replay the entire match.</p>
+            <p><strong>Copy FEN</strong> saves an instant single-line board snapshot. <strong>Copy PGN</strong> exports the full move-by-move match transcript (<code>1. e4 e5…</code>).</p>
           </article>
           <article>
             <span>03. Cloud Match History</span>
             <h3>Separated AI &amp; Online archives</h3>
-            <p>Sign in with Google to automatically preserve your completed AI rival battles and online matches, and copy their FEN or PGN directly from your history below.</p>
+            <p>Sign in with Google to sync your AI battles and online matches to the cloud, and export their FEN or PGN anytime.</p>
           </article>
         </section>
 
@@ -129,14 +133,14 @@
                 <strong>Copy FEN · Single Board Position Snapshot</strong>
                 <button type="button" id="homeCopyLiveFenBtn" class="history-copy-btn">Copy active board FEN</button>
               </div>
-              <p><strong>Forsyth–Edwards Notation (FEN)</strong> captures where every piece stands at one exact moment, whose turn it is, and castling rights—use <em>Copy FEN</em> on any saved match below (or in Play &amp; Analysis) to paste that exact board position into any chess engine.</p>
+              <p><strong>Forsyth–Edwards Notation (FEN)</strong> saves exact piece positions, active turn, and castling rights in one line to paste into any chess engine.</p>
             </div>
             <div class="notation-explainer-item">
               <div class="notation-explainer-head">
                 <strong>Copy PGN · Full Move-by-Move Game Story</strong>
                 <button type="button" id="homeCopyLivePgnBtn" class="history-copy-btn">Copy active game PGN</button>
               </div>
-              <p><strong>Portable Game Notation (PGN)</strong> records the entire match from move 1 to the finish in Standard Algebraic Notation (`1. e4 e5 2. Nf3 Nc6`)—use <em>Copy PGN</em> on any match card below to save or share your full game transcript.</p>
+              <p><strong>Portable Game Notation (PGN)</strong> records every move from start to finish (<code>1. e4 e5 2. Nf3 Nc6</code>) so you can save or share the full match.</p>
             </div>
           </div>
 
@@ -161,13 +165,13 @@
             <div class="history-column">
               <div class="history-column-head">
                 <div>
-                  <span class="section-kicker">Live arena &amp; local</span>
-                  <h3>Online &amp; PvP Matches</h3>
+                  <span class="section-kicker">Live arena</span>
+                  <h3>Online Matches</h3>
                 </div>
                 <span class="history-count" id="onlineHistoryCount">0 matches</span>
               </div>
               <div id="onlineHistoryEmpty" class="history-empty">
-                <p>No online or head-to-head matches recorded yet. Start an online match to save your live games here.</p>
+                <p>No online matches recorded yet. Start an online match to save your live games here.</p>
                 <button type="button" class="button button-small" data-go-play-mode="online">Find online match <span>→</span></button>
               </div>
               <div id="onlineHistoryList" class="history-list"></div>
@@ -246,14 +250,63 @@
                 <div id="difficultyTrack" class="difficulty-track"></div>
                 <div class="challenge-trail" aria-hidden="true"><span>&#9816;</span><i></i><b>Stockfish 18 calibrated · Varied opening repertoire</b></div>
               </div>
+
+              <div id="onlineFriendLobbyPanel" class="online-friend-lobby is-hidden" aria-label="Online matchmaking and private friend room codes">
+                <div class="online-lobby-header">
+                  <div>
+                    <span class="section-kicker">Knightfall Live Multiplayer</span>
+                    <strong>Public Matchmaking or Private 6-Digit Friend Room</strong>
+                  </div>
+                  <span id="onlineLobbyRoomBadge" class="online-room-status-text">Select how you want to pair below</span>
+                </div>
+                <div class="online-lobby-grid">
+                  <div class="online-lobby-box">
+                    <span class="online-box-label">1. Public Arena Queue</span>
+                    <p>Pair automatically with the next player waiting in your selected time control.</p>
+                    <button type="button" id="publicMatchQueueBtn" class="button button-primary button-small">Find Public Match <span>→</span></button>
+                  </div>
+
+                  <div class="online-lobby-box">
+                    <span class="online-box-label">2. Create Private 6-Digit Room</span>
+                    <p>Generate a 6-digit room code to share with your friend for a direct match.</p>
+                    <div class="friend-code-create-row">
+                      <button type="button" id="createFriendRoomBtn" class="button button-secondary button-small">Create 6-Digit Code</button>
+                      <div id="activeFriendCodeBox" class="friend-code-readout is-hidden">
+                        <strong id="friendRoomCodeValue">------</strong>
+                        <button type="button" id="copyFriendCodeBtn" class="friend-code-copy-btn" title="Copy 6-digit room code">Copy</button>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div class="online-lobby-box">
+                    <span class="online-box-label">3. Join Friend's 6-Digit Code</span>
+                    <p>Enter the 6-digit code your friend created to start the match immediately.</p>
+                    <div class="friend-code-join-row">
+                      <input
+                        id="joinFriendCodeInput"
+                        class="friend-code-input"
+                        type="text"
+                        inputmode="numeric"
+                        maxlength="6"
+                        placeholder="6-digit code"
+                        aria-label="Enter 6-digit friend room code"
+                      />
+                      <button type="button" id="joinFriendRoomBtn" class="button button-primary button-small">Join Room</button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
 
           <div class="game-layout">
             <section class="board-card">
               <div class="player-row player-top">
-                <div class="avatar piece-side-black" id="topPlayerAvatar">N</div>
+                <div class="avatar piece-side-black" id="topPlayerAvatar">
+                  <img id="topPlayerAvatarImg" class="avatar-img" src="/assets/aistudio/image_5c1d42c3.png" alt="Opponent avatar" />
+                </div>
                 <div class="player-name"><strong id="topPlayerName">New opponent</strong><span id="topPlayerMeta">Waiting to begin</span></div>
+                <div id="topReactionBubble" class="reaction-float-bubble is-hidden" aria-live="polite"></div>
                 <div class="player-eval-pill piece-side-black" id="topPlayerEvalPill" title="Top side evaluation">Black 0.0</div>
                 <div class="clock" id="topClock">05:00</div>
               </div>
@@ -301,8 +354,11 @@
                 <span class="captured-advantage is-hidden" id="bottomCapturedAdvantage">+0</span>
               </div>
               <div class="player-row player-bottom">
-                <div class="avatar piece-side-white" id="bottomPlayerAvatar">Y</div>
+                <div class="avatar piece-side-white user-avatar-clickable" id="bottomPlayerAvatar" title="Click to add or change your profile picture" role="button" tabindex="0">
+                  <img id="bottomPlayerAvatarImg" class="avatar-img" src="/assets/aistudio/image_5c1d42c3.png" alt="Your avatar" />
+                </div>
                 <div class="player-name"><strong id="bottomPlayerName">You</strong><span id="bottomPlayerMeta">White · Your move</span></div>
+                <div id="bottomReactionBubble" class="reaction-float-bubble is-hidden" aria-live="polite"></div>
                 <div class="player-eval-pill piece-side-white" id="bottomPlayerEvalPill" title="Bottom side evaluation">White 0.0</div>
                 <div class="clock active-clock" id="bottomClock">05:00</div>
               </div>
@@ -319,6 +375,19 @@
                   <span class="status-orb"></span>
                   <span>White to move</span>
                 </div>
+
+                <!-- Live Draw / Rematch Offer Decision Banner -->
+                <div id="onlineOfferBanner" class="online-offer-banner is-hidden" role="alert">
+                  <div class="online-offer-copy">
+                    <span class="section-kicker" id="onlineOfferKicker">Match Proposal</span>
+                    <strong id="onlineOfferText">Opponent offered a draw.</strong>
+                  </div>
+                  <div class="online-offer-actions">
+                    <button type="button" id="acceptOnlineOfferBtn" class="button button-primary button-small">Accept</button>
+                    <button type="button" id="declineOnlineOfferBtn" class="button button-secondary button-small">Decline</button>
+                  </div>
+                </div>
+
                 <div id="liveReviewCoach" class="live-review-coach">
                   <span>Move coach</span>
                   <strong>Your game story starts here.</strong>
@@ -342,6 +411,42 @@
 
                 <button id="openReplayButton" class="replay-open-button" type="button">Open in Analysis Studio <span>↗</span></button>
                 <ol id="moveList" class="move-list" aria-live="polite"></ol>
+
+                <!-- Live Online Match Quick-Chat & Emoji Reactions -->
+                <div id="onlineChatBox" class="online-chat-box is-hidden" aria-label="Online match quick chat and reactions">
+                  <div class="online-chat-head">
+                    <span class="section-kicker">Live Match Chat &amp; Reactions</span>
+                    <div class="emoji-reaction-bar" role="group" aria-label="Send emoji reaction">
+                      <button type="button" class="emoji-react-btn" data-send-emoji="👏" title="Applaud">👏</button>
+                      <button type="button" class="emoji-react-btn" data-send-emoji="🔥" title="Fire move">🔥</button>
+                      <button type="button" class="emoji-react-btn" data-send-emoji="🤔" title="Thinking">🤔</button>
+                      <button type="button" class="emoji-react-btn" data-send-emoji="😮" title="Surprised">😮</button>
+                      <button type="button" class="emoji-react-btn" data-send-emoji="🤝" title="Good sportsmanship">🤝</button>
+                      <button type="button" class="emoji-react-btn" data-send-emoji="👑" title="Crown">👑</button>
+                    </div>
+                  </div>
+                  <div class="quick-chat-chips" role="group" aria-label="Quick chat messages">
+                    <button type="button" class="quick-chat-chip" data-quick-chat="Good luck! ♟">Good luck!</button>
+                    <button type="button" class="quick-chat-chip" data-quick-chat="Nice move! 👏">Nice move!</button>
+                    <button type="button" class="quick-chat-chip" data-quick-chat="Well played! 🤝">Well played!</button>
+                    <button type="button" class="quick-chat-chip" data-quick-chat="Good game! 👑">Good game!</button>
+                  </div>
+                  <div id="onlineChatFeed" class="online-chat-feed" aria-live="polite">
+                    <span class="online-chat-empty">Send a reaction or quick message to your opponent.</span>
+                  </div>
+                  <form id="onlineChatForm" class="online-chat-form">
+                    <input
+                      id="onlineChatInput"
+                      class="online-chat-input"
+                      type="text"
+                      maxlength="120"
+                      placeholder="Write a message…"
+                      aria-label="Write a message to your opponent"
+                    />
+                    <button type="submit" class="button button-primary button-small">Send</button>
+                  </form>
+                </div>
+
                 <p id="moveHint" class="move-hint">Tap a piece, then tap its destination square.</p>
               </div>
 
@@ -361,6 +466,8 @@
               <div class="panel-actions">
                 <button id="newGameButton" class="icon-action" type="button">↻ <span>New game</span></button>
                 <button id="flipBoardButton" class="icon-action" type="button">⇅ <span>Flip board</span></button>
+                <button id="soundToggleButton" class="icon-action" type="button" aria-pressed="true" title="Toggle chess board sound effects"><span id="soundToggleIcon">🔊</span> <span id="soundToggleLabel">Sound On</span></button>
+                <button id="offerDrawButton" class="icon-action is-hidden" type="button" title="Offer a mutual draw to your online opponent">½ <span>Offer draw</span></button>
                 <button id="resignButton" class="icon-action danger" type="button">⚐ <span>Resign</span></button>
               </div>
             </aside>
@@ -389,10 +496,12 @@
             </div>
             <div class="analysis-picker-box">
               <label for="analysisMatchSelect" class="section-kicker">Loaded match record</label>
-              <select id="analysisMatchSelect" class="analysis-match-select">
-                <option value="current">Current live board session</option>
-              </select>
-              <span id="reviewState" class="review-state">Stockfish 18 ready</span>
+              <div class="analysis-picker-row">
+                <select id="analysisMatchSelect" class="analysis-match-select">
+                  <option value="current">Current live board session</option>
+                </select>
+                <span id="reviewState" class="review-state">Stockfish 18 verified</span>
+              </div>
             </div>
           </div>
 
@@ -676,7 +785,15 @@
         <p id="endEyebrow" class="section-kicker">Game complete</p>
         <h2 id="gameEndTitle">You win!</h2>
         <p id="gameEndMessage">A great finish. Your match has been saved to your history and your analysis is ready.</p>
+        <div id="modalRematchBanner" class="modal-rematch-banner is-hidden">
+          <strong id="modalRematchText">Opponent wants a rematch!</strong>
+          <div class="modal-rematch-actions">
+            <button type="button" id="modalAcceptRematchBtn" class="button button-primary button-small">Accept Rematch</button>
+            <button type="button" id="modalDeclineRematchBtn" class="button button-secondary button-small">Decline</button>
+          </div>
+        </div>
         <div class="end-actions">
+          <button id="offerRematchButton" class="button button-primary is-hidden" type="button">Offer Rematch <span>&#9889;</span></button>
           <button id="reviewGameButton" class="button button-primary" type="button">Open in Analysis Studio <span>&rarr;</span></button>
           <button id="playAgainButton" class="button button-quiet" type="button">Play again <span>&#8635;</span></button>
         </div>
@@ -695,6 +812,6 @@
     </div>
 
     <div id="toast" class="toast" role="status" aria-live="polite"></div>
-    <script type="module" src="/app.js"></script>
+    <script type="module" src="/app.js?v=7"></script>
   </body>
 </html>
