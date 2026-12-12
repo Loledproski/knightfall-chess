@@ -108,6 +108,8 @@ let playerProgress = loadPlayerProgress();
 let matchHistory = loadLocalMatchHistory();
 let activeAnalysisMatchId = 'current';
 let loadedHistoricalSession = null;
+let activeReviewQualityFilter = 'all';
+let comparisonPhasesExpanded = true;
 let gameRevision = 0;
 let engineQueue = Promise.resolve();
 let aiEngineQueue = Promise.resolve();
@@ -482,15 +484,19 @@ function sanitizeMatchRecordForFirestore(record, uid) {
 }
 
 function encodeUciTranscript(historyEntries) {
-  return historyEntries.map((entry) => [
-    entry.uci || '',
-    entry.quality || 'good',
-    entry.label || 'Good',
-    entry.evalText || '0.00',
-    entry.bestMoveSan || entry.notation || '',
-    entry.bestMoveUci || entry.uci || '',
-    (entry.note || '').replace(/[|;]/g, ','),
-  ].join('|')).join(';');
+  return historyEntries.map((entry) => {
+    const q = normalizeMoveQuality(entry.quality);
+    const lbl = MOVE_CLASS_META[q]?.label || entry.label || 'Best';
+    return [
+      entry.uci || '',
+      q,
+      lbl,
+      entry.evalText || '0.00',
+      entry.bestMoveSan || entry.notation || '',
+      entry.bestMoveUci || entry.uci || '',
+      (entry.note || '').replace(/[|;]/g, ','),
+    ].join('|');
+  }).join(';');
 }
 
 function buildGamePgn(historyEntries, meta = {}) {
@@ -532,6 +538,8 @@ function reconstructSessionFromRecord(record) {
     enPassant = next.enPassant;
     turn = otherColor(turn);
     const fenAfter = boardToFenStatic(board, turn, castling, enPassant, Math.floor((idx + 1) / 2) + 1);
+    const normalizedQuality = normalizeMoveQuality(quality);
+    const normalizedLabel = MOVE_CLASS_META[normalizedQuality]?.label || label || 'Best';
     history.push({
       notation,
       uci,
@@ -542,8 +550,8 @@ function reconstructSessionFromRecord(record) {
       fromSquare: { ...move.from },
       toSquare: { ...move.to },
       tacticalEvents,
-      quality: quality || 'good',
-      label: label || 'Good',
+      quality: normalizedQuality,
+      label: normalizedLabel,
       evalText: evalText || '0.00',
       bestMoveSan: bestMoveSan || notation,
       bestMoveUci: bestMoveUci || uci,
@@ -789,6 +797,7 @@ function populateAnalysisMatchSelect() {
 }
 
 function openHistoricalMatchInAnalysis(matchId) {
+  activeReviewQualityFilter = 'all';
   if (matchId === 'current') {
     activeAnalysisMatchId = 'current';
     loadedHistoricalSession = null;
@@ -1945,6 +1954,265 @@ function renderGamePanel() {
 }
 
 /* ============================================================================
+   6-TYPE MOVE CLASSIFICATION, ECO OPENING BOOK & PLAYER COMPARISON ENGINE
+   ============================================================================ */
+const MOVE_TYPES_6 = ['brilliant', 'great', 'best', 'mistake', 'miss', 'blunder'];
+
+const MOVE_CLASS_META = {
+  brilliant: { label: 'Brilliant', symbol: '!!', accuracyWeight: 100 },
+  great:     { label: 'Great',     symbol: '!',  accuracyWeight: 96 },
+  best:      { label: 'Best',      symbol: '★',  accuracyWeight: 91 },
+  mistake:   { label: 'Mistake',   symbol: '?',  accuracyWeight: 52 },
+  miss:      { label: 'Miss',      symbol: '✕',  accuracyWeight: 42 },
+  blunder:   { label: 'Blunder',   symbol: '??', accuracyWeight: 14 },
+  analyzing: { label: 'Analysing', symbol: '…',  accuracyWeight: 85 },
+};
+
+function normalizeMoveQuality(rawQuality) {
+  const q = String(rawQuality || '').toLowerCase();
+  if (q === 'brilliant') return 'brilliant';
+  if (q === 'great' || q === 'excellent') return 'great';
+  if (q === 'best' || q === 'good' || q === 'book') return 'best';
+  if (q === 'mistake' || q === 'inaccuracy') return 'mistake';
+  if (q === 'miss' || q === 'missed') return 'miss';
+  if (q === 'blunder') return 'blunder';
+  if (q === 'analyzing') return 'analyzing';
+  return 'best';
+}
+
+const CHESS_OPENING_BOOK = [
+  // Deepest lines first for longest-prefix matching
+  { uci: 'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 a7a6', name: 'Sicilian Defense: Najdorf Variation', plan: 'Control d5 and prepare a sharp queenside minority attack while guarding e5.' },
+  { uci: 'e2e4 c7c5 g1f3 d7d6 d2d4 c5d4 f3d4 g8f6 b1c3 g7g6', name: 'Sicilian Defense: Dragon Variation', plan: 'Fianchetto the dark-squared bishop on g7 and generate counterplay down the c-file.' },
+  { uci: 'e2e4 c7c5 g1f3 b8c6 d2d4 c5d4 f3d4 g8f6 b1c3', name: 'Sicilian Defense: Classical Variation', plan: 'Fight for the central d4/e5 squares and complete kingside development cleanly.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6 f1a4 g8f6 e1g1', name: 'Ruy Lopez: Morphy Defense', plan: 'Build pressure on e5 with Re1 and c3–d4 while keeping the light-squared bishop active.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5 c2c3 g8f6', name: 'Italian Game: Giuoco Piano Main Line', plan: 'Contest the center with d4 and coordinate pieces toward the f7/f2 points.' },
+  { uci: 'd2d4 g8f6 c2c4 g7g6 b1c3 f8g7 e2e4 d7d6', name: "King's Indian Defense: Classical", plan: 'White builds a broad pawn center while Black prepares the classic e5 or c5 counterstrike.' },
+  { uci: 'd2d4 d7d5 c2c4 e7e6 b1c3 g8f6 c1g5', name: "Queen's Gambit Declined: Orthodox", plan: 'Pressure the d5 center point and fight over the e4 break and c-file.' },
+  { uci: 'd2d4 g8f6 c2c4 e7e6 b1c3 f8b4', name: 'Nimzo-Indian Defense', plan: 'Control e4 with piece pressure rather than pawns and create an asymmetric structure.' },
+  { uci: 'd2d4 g8f6 c2c4 e7e6 g1f3 b7b6', name: "Queen's Indian Defense", plan: 'Fianchetto on b7 to contest the long a8–h1 diagonal and restrain e4.' },
+  { uci: 'd2d4 g8f6 c2c4 g7g6 b1c3 d7d5', name: 'Grünfeld Defense', plan: 'Allow White a strong pawn center only to undermine it immediately with c5 and Bg7.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1c4 f8c5', name: 'Italian Game: Giuoco Piano', plan: 'Castle early, support d4 with c3, and keep harmonious piece development.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1c4 g8f6', name: 'Italian Game: Two Knights Defense', plan: 'Sharp tactical struggle over f7 and e4; prioritize rapid piece activity.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1b5 a7a6', name: 'Ruy Lopez: Morphy Defense', plan: 'Maintain tension on the a4–e8 diagonal and prepare central expansion.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1b5 g8f6', name: 'Ruy Lopez: Berlin Defense', plan: 'Solid central fight; guard e4/e5 and transition cleanly into an active middlegame.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 b1c3 g8f6', name: 'Four Knights Game', plan: 'Symmetrical development — look for an early d4 or Bb5 break to seize initiative.' },
+  { uci: 'e2e4 c7c5 g1f3 d7d6 d2d4', name: 'Sicilian Defense: Open Sicilian', plan: 'Trade c-pawn for d-pawn to open lines for dynamic piece play.' },
+  { uci: 'e2e4 c7c5 g1f3 b8c6 d2d4', name: 'Sicilian Defense: Open Classical', plan: 'Centralize knights and contest the open d-file and c-file.' },
+  { uci: 'e2e4 e7e6 d2d4 d7d5 b1c3', name: 'French Defense: Classical / Winawer', plan: 'White seeks kingside space while Black counterattacks the d4 base with c5.' },
+  { uci: 'e2e4 e7e6 d2d4 d7d5 e4e5', name: 'French Defense: Advance Variation', plan: 'Attack and defend the locked d4–e5 pawn chain; timely c5 and f6 breaks are decisive.' },
+  { uci: 'e2e4 e7e6 d2d4 d7d5 e4d5', name: 'French Defense: Exchange Variation', plan: 'Open e-file symmetry — activate bishops quickly and fight for the open file.' },
+  { uci: 'e2e4 c7c6 d2d4 d7d5 b1c3', name: 'Caro-Kann Defense: Classical', plan: 'Solid structure for Black; develop the light-squared bishop before closing e6.' },
+  { uci: 'e2e4 c7c6 d2d4 d7d5 e4e5', name: 'Caro-Kann Defense: Advance Variation', plan: 'Claim space with e5 while Black develops Bf5 and undermines d4 with c5.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1b5', name: 'Ruy Lopez (Spanish Opening)', plan: 'Pressurize the defender of e5 and fight for lasting central space.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 f1c4', name: 'Italian Game', plan: 'Target the vulnerable f7 square and build a rapid central pawn presence.' },
+  { uci: 'e2e4 e7e5 g1f3 b8c6 d2d4', name: 'Scotch Game', plan: 'Open the center immediately to give pieces free diagonals and early initiative.' },
+  { uci: 'd2d4 d7d5 g1f3 b8c6', name: "Queen's Pawn Opening: Zukertort, Chigorin Variation", plan: 'Challenge d4 dynamically with active piece play; prepare c4 or e4 to claim the center.' },
+  { uci: 'd2d4 d7d5 c2c4 e7e6', name: "Queen's Gambit Declined", plan: 'Solid central pawn tension; develop minor pieces cleanly and contest c4/d5.' },
+  { uci: 'd2d4 d7d5 c2c4 d5c4', name: "Queen's Gambit Accepted", plan: 'White regains the c4 pawn with central control while Black targets d4 with c5.' },
+  { uci: 'd2d4 d7d5 c2c4 c7c6', name: 'Slav Defense', plan: 'Fortify d5 with c6 while keeping the c8-bishop free to develop to f5 or g4.' },
+  { uci: 'd2d4 d7d5 c1f4 g8f6', name: 'London System', plan: 'Build a resilient pyramid (d4–e3–c3) and place the bishop actively on f4.' },
+  { uci: 'd2d4 d7d5 g1f3 g8f6', name: "Queen's Pawn Opening: Zukertort Variation", plan: 'Flexible development allowing c4, Bf4, or e3 setups depending on opponent replies.' },
+  { uci: 'e2e4 e7e5 g1f3 g8f6', name: "Petrov's Defense", plan: 'Counterattack e4 immediately; maintain exact tactical awareness in the open center.' },
+  { uci: 'e2e4 e7e5 g1f3 d7d6', name: 'Philidor Defense', plan: 'Solid e5 stronghold — White grabs space with d4 while Black aims for solid counterplay.' },
+  { uci: 'e2e4 d7d5 e4d5 d8d5', name: 'Scandinavian Defense: Main Line', plan: 'Gain tempo on the early queen with Nc3 while Black builds a solid c6–e6 fortress.' },
+  { uci: 'e2e4 e7e6 d2d4 d7d5', name: 'French Defense', plan: 'Fight over the e5 and d4 central squares with well-timed pawn breaks.' },
+  { uci: 'e2e4 c7c6 d2d4 d7d5', name: 'Caro-Kann Defense', plan: 'Sturdy pawn structure — challenge White’s center patiently without weakening the king.' },
+  { uci: 'e2e4 d7d6 d2d4 g8f6', name: 'Pirc Defense', plan: 'Hypermodern counterattack — let White build a center, then strike it with c5 or e5.' },
+  { uci: 'd2d4 d7d5 c2c4', name: "Queen's Gambit", plan: 'Offer the flank c-pawn to deflect Black’s d5 pawn and dominate the center.' },
+  { uci: 'd2d4 d7d5 c1f4', name: 'London System', plan: 'Develop the dark-squared bishop outside the pawn chain before playing e3.' },
+  { uci: 'd2d4 d7d5 g1f3', name: "Queen's Pawn Opening: Zukertort Variation", plan: 'Control e5 and keep pawn breaks flexible before committing the c-pawn.' },
+  { uci: 'd2d4 g8f6 c1f4', name: 'London System: Indian Setup', plan: 'Solid dark-square control with Bf4, e3, and Nf3.' },
+  { uci: 'd2d4 g8f6 c2c4', name: 'Indian Defense', plan: 'White seizes central space while Black prepares flexible piece counterplay.' },
+  { uci: 'e2e4 c7c5 b1c3', name: 'Sicilian Defense: Closed', plan: 'Steer away from sharp d4 lines in favor of a kingside f4/g3 fianchetto buildup.' },
+  { uci: 'e2e4 c7c5 c2c3', name: 'Sicilian Defense: Alapin Variation', plan: 'Prepare a strong d4 push backed by a pawn to build a broad central presence.' },
+  { uci: 'e2e4 c7c5 g1f3', name: 'Sicilian Defense: Open Setup', plan: 'Develop quickly toward d4 to challenge Black’s asymmetrical c5 counter.' },
+  { uci: 'e2e4 e7e5 f2f4', name: "King's Gambit", plan: 'Sacrifice the f-pawn to rip open the f-file and launch a rapid kingside assault.' },
+  { uci: 'e2e4 e7e5 b1c3', name: 'Vienna Game', plan: 'Reinforce e4 flexibly and prepare a sharp f4 break or Bc4 development.' },
+  { uci: 'e2e4 e7e5 f1c4', name: "Bishop's Opening", plan: 'Target f7 immediately while keeping f2–f4 options open.' },
+  { uci: 'e2e4 e7e5 g1f3', name: "King's Knight Opening", plan: 'Develop with tempo against e5 and prepare rapid kingside castling.' },
+  { uci: 'c2c4 e7e5', name: 'English Opening: Reversed Sicilian', plan: 'Control d5 from the flank and play a Sicilian-style setup with an extra tempo.' },
+  { uci: 'c2c4 c7c5', name: 'English Opening: Symmetrical Variation', plan: 'Fight for the d5/d4 outposts with fianchettoed bishops and central knight maneuvers.' },
+  { uci: 'c2c4 g8f6', name: 'English Opening: Anglo-Indian', plan: 'Flexible flank control over d5 that can transpose into Queen’s Gambit or Réti lines.' },
+  { uci: 'g1f3 d7d5', name: 'Réti Opening', plan: 'Hypermodern flank control — pressure d5 with c4 and a kingside fianchetto.' },
+  { uci: 'g1f3 g8f6', name: 'Zukertort Opening', plan: 'Keep central pawn structure flexible while completing kingside development.' },
+  { uci: 'e2e4 e7e5', name: "King's Pawn Game", plan: 'Classical open center — develop minor pieces rapidly and castle early.' },
+  { uci: 'e2e4 c7c5', name: 'Sicilian Defense', plan: 'Imbalanced battle for d4 and the half-open c-file.' },
+  { uci: 'e2e4 e7e6', name: 'French Defense', plan: 'Solid d5 counterstrike against White’s e4 center.' },
+  { uci: 'e2e4 c7c6', name: 'Caro-Kann Defense', plan: 'Prepare d5 with c6 to maintain a rock-solid central structure.' },
+  { uci: 'e2e4 d7d5', name: 'Scandinavian Defense', plan: 'Challenge e4 on move one and open the d-file immediately.' },
+  { uci: 'e2e4 d7d6', name: 'Pirc Defense', plan: 'Flexible fianchetto setup preparing to strike the white center later.' },
+  { uci: 'e2e4 g8f6', name: "Alekhine's Defense", plan: 'Provoke White’s center pawns forward in order to undermine them later.' },
+  { uci: 'e2e4 g7g6', name: 'Modern Defense', plan: 'Hypermodern fianchetto fighting for the long dark-square diagonal.' },
+  { uci: 'e2e4 b7b6', name: "Owen's Defense", plan: 'Fianchetto on b7 to pressure the e4 pawn from afar.' },
+  { uci: 'd2d4 d7d5', name: "Queen's Pawn Game", plan: 'Classical closed center — support central breaks with c4, Nf3, or Bf4.' },
+  { uci: 'd2d4 g8f6', name: 'Indian Defense', plan: 'Prevent immediate e4 and keep piece development nimble.' },
+  { uci: 'e2e4', name: "King's Pawn Opening", plan: 'Claim central space and open diagonals for the queen and king’s bishop.' },
+  { uci: 'd2d4', name: "Queen's Pawn Opening", plan: 'Establish a protected central pawn anchor and fight for c4/e4.' },
+  { uci: 'c2c4', name: 'English Opening', plan: 'Control d5 from the c-file and steer into strategic positional territory.' },
+  { uci: 'g1f3', name: 'Réti / Zukertort Opening', plan: 'Develop the kingside knight first to control e5 and d4 without committing pawns.' },
+  { uci: 'f2f4', name: "Bird's Opening", plan: 'Clamp down on the e5 square and prepare a kingside fianchetto or attack.' },
+  { uci: 'b2b3', name: 'Nimzo-Larsen Attack', plan: 'Fianchetto on b2 to contest e5 and the long a1–h8 diagonal.' },
+  { uci: 'g2g3', name: "King's Fianchetto Opening", plan: 'Fianchetto the bishop on g2 to exert long-range central pressure.' },
+];
+
+function detectChessOpening(history) {
+  if (!history || !history.length) return null;
+  const uciSeq = history.slice(0, 14).map((m) => String(m.uci || '').toLowerCase());
+  const joined = uciSeq.join(' ');
+  let matched = null;
+  let matchedPlies = 0;
+
+  for (const entry of CHESS_OPENING_BOOK) {
+    const tokens = entry.uci.split(' ');
+    if (tokens.length <= uciSeq.length && (joined === entry.uci || joined.startsWith(`${entry.uci} `))) {
+      if (tokens.length > matchedPlies) {
+        matched = entry;
+        matchedPlies = tokens.length;
+      }
+    }
+  }
+
+  if (!matched) {
+    matched = {
+      name: 'Unorthodox Opening',
+      plan: 'Focus on classical fundamentals: claim the center, develop minor pieces, and castle your king safely.',
+    };
+    matchedPlies = Math.min(2, history.length);
+  }
+
+  // Count consecutive accurate opening plies (book + strong early play up to ply 16)
+  let cleanPlies = 0;
+  const cap = Math.min(history.length, 16);
+  for (let i = 0; i < cap; i++) {
+    const q = normalizeMoveQuality(history[i].quality);
+    if (['brilliant', 'great', 'best', 'analyzing'].includes(q) || i < matchedPlies) {
+      cleanPlies += 1;
+    } else {
+      break;
+    }
+  }
+  const bestLineMoves = Math.max(1, Math.round(Math.max(matchedPlies, cleanPlies) / 2));
+  return {
+    name: matched.name,
+    plan: matched.plan,
+    matchedPlies,
+    bestLineMoves,
+  };
+}
+
+function resolveComparisonPlayers(activeData) {
+  const userShort = currentUser?.displayName
+    ? currentUser.displayName.split(' ')[0]
+    : (currentUser?.email ? currentUser.email.split('@')[0] : 'You');
+
+  if (activeData?.record) {
+    const rec = activeData.record;
+    const isUserWhite = rec.playerColor !== 'black';
+    return {
+      whiteName: isUserWhite ? userShort : (rec.opponentName || 'Opponent'),
+      blackName: isUserWhite ? (rec.opponentName || 'Opponent') : userShort,
+      baseElo: parseInt(String(rec.opponentElo || '').replace(/[^\d]/g, ''), 10) || 1200,
+    };
+  }
+  if (state?.mode === 'computer') {
+    const diff = getDifficulty(state.aiDifficulty);
+    const isUserWhite = state.aiColor !== 'black';
+    return {
+      whiteName: isUserWhite ? userShort : diff.name,
+      blackName: isUserWhite ? diff.name : userShort,
+      baseElo: Number(diff.elo) || 1200,
+    };
+  }
+  if (state?.mode === 'online') {
+    const isUserWhite = state.onlineColor !== 'black';
+    const opp = state.onlineOpponentName || 'Opponent';
+    return {
+      whiteName: isUserWhite ? userShort : opp,
+      blackName: isUserWhite ? opp : userShort,
+      baseElo: 1300,
+    };
+  }
+  return { whiteName: 'White', blackName: 'Black', baseElo: 1200 };
+}
+
+function computeSideAccuracy(moves) {
+  if (!moves.length) return null;
+  const total = moves.reduce((sum, m) => {
+    const q = normalizeMoveQuality(m.quality);
+    const base = MOVE_CLASS_META[q]?.accuracyWeight ?? 85;
+    // Slight smooth refinement using centipawnLoss when present for natural decimal accuracy
+    if (typeof m.centipawnLoss === 'number' && Number.isFinite(m.centipawnLoss)) {
+      const cpAcc = Math.max(8, Math.min(100, 100 - m.centipawnLoss * 0.28));
+      return sum + (base * 0.6 + cpAcc * 0.4);
+    }
+    return sum + base;
+  }, 0);
+  return Math.max(5, Math.min(99.9, total / moves.length));
+}
+
+function estimateGameRating(accuracy, moves, baseElo = 1200) {
+  if (accuracy === null || !moves.length) return '—';
+  const blunders = moves.filter((m) => normalizeMoveQuality(m.quality) === 'blunder').length;
+  const brilliants = moves.filter((m) => normalizeMoveQuality(m.quality) === 'brilliant').length;
+  const greats = moves.filter((m) => normalizeMoveQuality(m.quality) === 'great').length;
+  const raw = 450 + (accuracy * 13.5) + ((baseElo - 1200) * 0.25) + (brilliants * 90) + (greats * 35) - (blunders * 85);
+  const clamped = Math.max(400, Math.min(2650, raw));
+  return String(Math.round(clamped / 50) * 50);
+}
+
+function computePhaseGrade(moves) {
+  if (!moves.length) return null;
+  const acc = computeSideAccuracy(moves);
+  const blunders = moves.filter((m) => normalizeMoveQuality(m.quality) === 'blunder').length;
+  const misses = moves.filter((m) => normalizeMoveQuality(m.quality) === 'miss').length;
+  const brilliants = moves.filter((m) => normalizeMoveQuality(m.quality) === 'brilliant').length;
+  const greats = moves.filter((m) => normalizeMoveQuality(m.quality) === 'great').length;
+
+  if (brilliants > 0 && blunders === 0 && acc >= 88) {
+    return { symbol: '!!', cls: 'phase-brilliant', title: `Brilliant phase (${acc.toFixed(1)}% accuracy)` };
+  }
+  if (blunders >= 2 || acc < 52) {
+    return { symbol: '??', cls: 'phase-blunder', title: `Rough phase (${acc.toFixed(1)}% accuracy)` };
+  }
+  if (misses >= 1 && acc < 72) {
+    return { symbol: '✕', cls: 'phase-miss', title: `Missed chances (${acc.toFixed(1)}% accuracy)` };
+  }
+  if (blunders === 1 || acc < 70) {
+    return { symbol: '?', cls: 'phase-mistake', title: `Inaccurate phase (${acc.toFixed(1)}% accuracy)` };
+  }
+  if (acc >= 90 || (greats > 0 && acc >= 84)) {
+    return { symbol: '!', cls: 'phase-great', title: `Great phase (${acc.toFixed(1)}% accuracy)` };
+  }
+  if (acc >= 80) {
+    return { symbol: '★', cls: 'phase-best', title: `Strong phase (${acc.toFixed(1)}% accuracy)` };
+  }
+  return { symbol: '✓', cls: 'phase-solid', title: `Solid phase (${acc.toFixed(1)}% accuracy)` };
+}
+
+function renderPhaseCell(selector, grade) {
+  const el = document.querySelector(selector);
+  if (!el) return;
+  if (!grade) {
+    el.innerHTML = '<span class="phase-empty">—</span>';
+    return;
+  }
+  el.innerHTML = `<span class="phase-grade-badge ${grade.cls}" title="${escapeHtml(grade.title)}">${escapeHtml(grade.symbol)}</span>`;
+}
+
+function setReviewQualityFilter(quality) {
+  const normalized = quality === 'all' ? 'all' : normalizeMoveQuality(quality);
+  activeReviewQualityFilter = normalized;
+  document.querySelectorAll('#moveTypeFilterBar [data-quality-filter]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.qualityFilter === activeReviewQualityFilter);
+  });
+  document.querySelectorAll('#comparisonMovesList [data-compare-quality]').forEach((row) => {
+    row.classList.toggle('active-filter', row.dataset.compareQuality === activeReviewQualityFilter);
+  });
+  renderReview();
+}
+
+/* ============================================================================
    DEDICATED ANALYSIS STUDIO RENDERER (VISIBLE SYNTAX + EVAL BAR + BEST MOVES)
    ============================================================================ */
 function renderReview() {
@@ -1958,6 +2226,14 @@ function renderReview() {
   const history = activeData.history;
   const hasMoves = history.length > 0;
 
+  // Keep filter pill and comparison row highlight synced
+  document.querySelectorAll('#moveTypeFilterBar [data-quality-filter]').forEach((btn) => {
+    btn.classList.toggle('active', btn.dataset.qualityFilter === activeReviewQualityFilter);
+  });
+  document.querySelectorAll('#comparisonMovesList [data-compare-quality]').forEach((row) => {
+    row.classList.toggle('active-filter', row.dataset.compareQuality === activeReviewQualityFilter);
+  });
+
   empty.classList.toggle('is-hidden', hasMoves);
   const emptyParagraph = empty?.querySelector('p');
   if (emptyParagraph) {
@@ -1965,36 +2241,52 @@ function renderReview() {
       ? 'Live analysis is disabled during an online match. Once your online game finishes, open this tab to inspect the full move-by-move Stockfish evaluation, or select a completed match above.'
       : 'Make a few moves in the Play Arena or select a saved match from your history to inspect its full move syntax and Stockfish evaluations.';
   }
-  list.innerHTML = hasMoves ? history.map((entry, index) => {
-    const plyNumber = index + 1;
-    const moveNumber = Math.floor(index / 2) + 1;
-    const prefix = entry.color === 'white' ? `${moveNumber}.` : `${moveNumber}...`;
-    const isSelected = state?.replayIndex === plyNumber;
-    const showBestSub = entry.bestMoveSan && entry.bestMoveUci && entry.uci && entry.bestMoveUci !== entry.uci && entry.quality !== 'best' && entry.quality !== 'brilliant';
-    const bestLine = showBestSub
-      ? `<span class="best-move-note">Stockfish best: <strong>${escapeHtml(entry.bestMoveSan)}</strong> (UCI: ${escapeHtml(entry.bestMoveUci)})</span>`
-      : entry.bestMoveUci && entry.bestMoveUci === entry.uci
-        ? `<span class="best-move-note">Matched Stockfish #1 engine choice (${escapeHtml(entry.uci)})</span>`
-        : '';
-    const tacticalChips = (entry.tacticalEvents?.items || []).map((ev) => (
-      `<span class="tactical-log-tag tactical-tag-${escapeHtml(ev.type.toLowerCase())}">${escapeHtml(ev.shortTag || ev.label)}</span>`
-    )).join('');
-    return `<article class="review-item quality-row-${entry.quality}${isSelected ? ' active-ply' : ''}" data-review-ply="${plyNumber}">
-      <span class="review-number">${plyNumber}</span>
-      <div>
-        <div class="review-item-header">
-          <strong>${prefix} ${escapeHtml(entry.notation)}</strong>
-          <span class="syntax-chip">SAN: ${escapeHtml(entry.notation)}</span>
-          <span class="syntax-chip">UCI: ${escapeHtml(entry.uci || '—')}</span>
-          <span class="eval-chip">Eval: ${escapeHtml(entry.evalText || '…')}</span>
-          ${tacticalChips}
+
+  // Filter moves by selected classification (All or one of the 6 move types)
+  const indexedMoves = history.map((entry, index) => ({ entry, index }));
+  const visibleMoves = activeReviewQualityFilter === 'all'
+    ? indexedMoves
+    : indexedMoves.filter(({ entry }) => normalizeMoveQuality(entry.quality) === activeReviewQualityFilter);
+
+  if (!hasMoves) {
+    list.innerHTML = '';
+  } else if (!visibleMoves.length) {
+    const filterLabel = MOVE_CLASS_META[activeReviewQualityFilter]?.label || capitalize(activeReviewQualityFilter);
+    list.innerHTML = `<div class="review-filter-empty">No <strong>${escapeHtml(filterLabel)}</strong> moves detected in this match. <button type="button" class="review-filter-reset" data-quality-filter="all">Show all moves</button></div>`;
+  } else {
+    list.innerHTML = visibleMoves.map(({ entry, index }) => {
+      const plyNumber = index + 1;
+      const moveNumber = Math.floor(index / 2) + 1;
+      const prefix = entry.color === 'white' ? `${moveNumber}.` : `${moveNumber}...`;
+      const isSelected = state?.replayIndex === plyNumber;
+      const q = normalizeMoveQuality(entry.quality);
+      const meta = MOVE_CLASS_META[q] || MOVE_CLASS_META.best;
+      const showBestSub = entry.bestMoveSan && entry.bestMoveUci && entry.uci && entry.bestMoveUci !== entry.uci && q !== 'best' && q !== 'brilliant';
+      const bestLine = showBestSub
+        ? `<span class="best-move-note">Stockfish best: <strong>${escapeHtml(entry.bestMoveSan)}</strong> (UCI: ${escapeHtml(entry.bestMoveUci)})</span>`
+        : entry.bestMoveUci && entry.bestMoveUci === entry.uci
+          ? `<span class="best-move-note">Matched Stockfish #1 engine choice (${escapeHtml(entry.uci)})</span>`
+          : '';
+      const tacticalChips = (entry.tacticalEvents?.items || []).map((ev) => (
+        `<span class="tactical-log-tag tactical-tag-${escapeHtml(ev.type.toLowerCase())}">${escapeHtml(ev.shortTag || ev.label)}</span>`
+      )).join('');
+      return `<article class="review-item quality-row-${q}${isSelected ? ' active-ply' : ''}" data-review-ply="${plyNumber}">
+        <span class="review-number">${plyNumber}</span>
+        <div>
+          <div class="review-item-header">
+            <strong>${prefix} ${escapeHtml(entry.notation)}</strong>
+            <span class="syntax-chip">SAN: ${escapeHtml(entry.notation)}</span>
+            <span class="syntax-chip">UCI: ${escapeHtml(entry.uci || '—')}</span>
+            <span class="eval-chip">Eval: ${escapeHtml(entry.evalText || '…')}</span>
+            ${tacticalChips}
+          </div>
+          <p>${escapeHtml(entry.note)}</p>
+          ${bestLine}
         </div>
-        <p>${escapeHtml(entry.note)}</p>
-        ${bestLine}
-      </div>
-      <span class="quality-pill quality-${entry.quality}">${escapeHtml(entry.label)}</span>
-    </article>`;
-  }).join('') : '';
+        <span class="quality-pill quality-${q}"><span class="quality-pill-sym" aria-hidden="true">${escapeHtml(meta.symbol)}</span>${escapeHtml(meta.label)}</span>
+      </article>`;
+    }).join('');
+  }
 
   const pendingAnalysis = history.some((entry) => entry.quality === 'analyzing');
   reviewState.textContent = activeData.onlineMatchLocked
@@ -2004,7 +2296,8 @@ function renderReview() {
       : pendingAnalysis ? 'Stockfish 18 analysing…' : 'Stockfish 18 verified';
   title.textContent = activeData.title;
 
-  computeAndRenderAccuracyStats(history);
+  renderOpeningStrategyCard(history, activeData);
+  computeAndRenderAccuracyStats(history, activeData);
 
   if (pgnCode) {
     if (!hasMoves) {
@@ -2022,18 +2315,114 @@ function renderReview() {
   if (hasMoves) document.querySelector('#summaryText').textContent = buildSummary(history);
 }
 
-function computeAndRenderAccuracyStats(history) {
-  const weights = { brilliant: 100, best: 100, excellent: 92, good: 78, inaccuracy: 45, blunder: 12, analyzing: 85 };
+function renderOpeningStrategyCard(history, activeData) {
+  const headline = document.querySelector('#openingStrategyHeadline');
+  const sub = document.querySelector('#openingStrategySub');
+  if (!headline || !sub) return;
+
+  if (activeData?.onlineMatchLocked) {
+    headline.textContent = 'Opening & strategy insights unlock after your online match finishes.';
+    sub.textContent = 'Select a saved match above or finish your current game to review your opening book line.';
+    return;
+  }
+
+  if (!history || !history.length) {
+    headline.textContent = 'Play or load a match to detect the opening line and strategic plan.';
+    sub.textContent = 'Recognizes 60+ classic chess openings and tracks how many moves you stayed in the best line.';
+    return;
+  }
+
+  const opening = detectChessOpening(history);
+  const moveWord = opening.bestLineMoves === 1 ? 'move' : 'moves';
+  headline.innerHTML = `You followed ${escapeHtml(opening.name)} best line for <strong>${opening.bestLineMoves} ${moveWord}</strong>!`;
+  sub.textContent = opening.plan;
+}
+
+function computeAndRenderAccuracyStats(history, activeData = null) {
+  const players = resolveComparisonPlayers(activeData);
+  const whiteNameEl = document.querySelector('#compWhiteName');
+  const blackNameEl = document.querySelector('#compBlackName');
+  if (whiteNameEl) whiteNameEl.textContent = players.whiteName;
+  if (blackNameEl) blackNameEl.textContent = players.blackName;
+
   const whiteMoves = history.filter((m) => m.color === 'white');
   const blackMoves = history.filter((m) => m.color === 'black');
-  const avg = (arr) => arr.length ? `${Math.round(arr.reduce((sum, m) => sum + (weights[m.quality] ?? 80), 0) / arr.length)}%` : '—';
-  const bestCount = history.filter((m) => ['brilliant', 'best', 'excellent'].includes(m.quality)).length;
-  const blunderCount = history.filter((m) => ['inaccuracy', 'blunder'].includes(m.quality)).length;
 
-  document.querySelector('#whiteAccuracyValue').textContent = avg(whiteMoves);
-  document.querySelector('#blackAccuracyValue').textContent = avg(blackMoves);
-  document.querySelector('#bestMoveCountValue').textContent = String(bestCount);
-  document.querySelector('#blunderCountValue').textContent = String(blunderCount);
+  const whiteAcc = computeSideAccuracy(whiteMoves);
+  const blackAcc = computeSideAccuracy(blackMoves);
+
+  const whiteAccEl = document.querySelector('#whiteAccuracyValue');
+  const blackAccEl = document.querySelector('#blackAccuracyValue');
+  if (whiteAccEl) whiteAccEl.textContent = whiteAcc !== null ? whiteAcc.toFixed(1) : '—';
+  if (blackAccEl) blackAccEl.textContent = blackAcc !== null ? blackAcc.toFixed(1) : '—';
+
+  const countBySide = (moves) => {
+    const counts = { brilliant: 0, great: 0, best: 0, mistake: 0, miss: 0, blunder: 0 };
+    moves.forEach((m) => {
+      const q = normalizeMoveQuality(m.quality);
+      if (q in counts) counts[q] += 1;
+    });
+    return counts;
+  };
+
+  const wCounts = countBySide(whiteMoves);
+  const bCounts = countBySide(blackMoves);
+
+  const countBindings = [
+    ['brilliant', '#compWhiteBrilliant', '#compBlackBrilliant'],
+    ['great',     '#compWhiteGreat',     '#compBlackGreat'],
+    ['best',      '#compWhiteBest',      '#compBlackBest'],
+    ['mistake',   '#compWhiteMistake',   '#compBlackMistake'],
+    ['miss',      '#compWhiteMiss',      '#compBlackMiss'],
+    ['blunder',   '#compWhiteBlunder',   '#compBlackBlunder'],
+  ];
+
+  countBindings.forEach(([key, wSel, bSel]) => {
+    const wEl = document.querySelector(wSel);
+    const bEl = document.querySelector(bSel);
+    if (wEl) {
+      wEl.textContent = String(wCounts[key]);
+      wEl.classList.toggle('count-zero', wCounts[key] === 0);
+    }
+    if (bEl) {
+      bEl.textContent = String(bCounts[key]);
+      bEl.classList.toggle('count-zero', bCounts[key] === 0);
+    }
+  });
+
+  // Game Rating row
+  const wRatingEl = document.querySelector('#compWhiteRating');
+  const bRatingEl = document.querySelector('#compBlackRating');
+  if (wRatingEl) wRatingEl.textContent = estimateGameRating(whiteAcc, whiteMoves, players.baseElo);
+  if (bRatingEl) bRatingEl.textContent = estimateGameRating(blackAcc, blackMoves, players.baseElo);
+
+  // Phase Breakdown (Opening: plies 1-16, Middlegame: plies 17-48, Endgame: plies 49+)
+  const splitPhases = (color) => {
+    const opening = [];
+    const middlegame = [];
+    const endgame = [];
+    history.forEach((entry, idx) => {
+      if (entry.color !== color) return;
+      const ply = idx + 1;
+      if (ply <= 16) opening.push(entry);
+      else if (ply <= 48) middlegame.push(entry);
+      else endgame.push(entry);
+    });
+    return {
+      opening: computePhaseGrade(opening),
+      middlegame: computePhaseGrade(middlegame),
+      endgame: computePhaseGrade(endgame),
+    };
+  };
+
+  const wPhases = splitPhases('white');
+  const bPhases = splitPhases('black');
+  renderPhaseCell('#compWhiteOpening', wPhases.opening);
+  renderPhaseCell('#compBlackOpening', bPhases.opening);
+  renderPhaseCell('#compWhiteMiddlegame', wPhases.middlegame);
+  renderPhaseCell('#compBlackMiddlegame', bPhases.middlegame);
+  renderPhaseCell('#compWhiteEndgame', wPhases.endgame);
+  renderPhaseCell('#compBlackEndgame', bPhases.endgame);
 }
 
 function openReplay() {
@@ -2043,6 +2432,7 @@ function openReplay() {
   }
   activeAnalysisMatchId = 'current';
   loadedHistoricalSession = null;
+  activeReviewQualityFilter = 'all';
   populateAnalysisMatchSelect();
   state.replayIndex = state.history.length;
   switchView('analysis');
@@ -2082,14 +2472,20 @@ function renderReplay() {
   }));
 
   const entry = safeIndex ? history[safeIndex - 1] : null;
+  const entryQ = entry ? normalizeMoveQuality(entry.quality) : null;
+  const entryMeta = entryQ ? (MOVE_CLASS_META[entryQ] || MOVE_CLASS_META.best) : null;
   replayMoveMeta.innerHTML = entry
-    ? `<strong>Move ${safeIndex} · ${capitalize(entry.color)} · SAN: ${escapeHtml(entry.notation)} · UCI: ${escapeHtml(entry.uci || '—')} · ${escapeHtml(entry.label)} (${escapeHtml(entry.evalText || '0.00')})</strong><span>${escapeHtml(entry.note)}${entry.bestMoveSan && entry.bestMoveUci !== entry.uci ? ` · Stockfish preferred: ${escapeHtml(entry.bestMoveSan)} (${escapeHtml(entry.bestMoveUci)})` : ''}</span>`
+    ? `<strong>Move ${safeIndex} · ${capitalize(entry.color)} · SAN: ${escapeHtml(entry.notation)} · UCI: ${escapeHtml(entry.uci || '—')} · ${escapeHtml(entryMeta.symbol)} ${escapeHtml(entryMeta.label)} (${escapeHtml(entry.evalText || '0.00')})</strong><span>${escapeHtml(entry.note)}${entry.bestMoveSan && entry.bestMoveUci !== entry.uci ? ` · Stockfish preferred: ${escapeHtml(entry.bestMoveSan)} (${escapeHtml(entry.bestMoveUci)})` : ''}</span>`
     : '<strong>Starting position (Ply 0)</strong><span>Press Play or select any move below to inspect board state, evaluation bar, and move syntax cards.</span>';
 
-  replayMoveList.innerHTML = history.map((move, index) => `
+  replayMoveList.innerHTML = history.map((move, index) => {
+    const mq = normalizeMoveQuality(move.quality);
+    const mMeta = MOVE_CLASS_META[mq] || MOVE_CLASS_META.best;
+    return `
     <li><button type="button" data-replay-index="${index + 1}" class="${safeIndex === index + 1 ? 'active' : ''}">
-      <span class="replay-number">${index + 1}</span><strong>${escapeHtml(move.notation)}</strong><em class="replay-quality quality-${move.quality}">${escapeHtml(move.evalText || move.label)}</em>
-    </button></li>`).join('');
+      <span class="replay-number">${index + 1}</span><strong>${escapeHtml(move.notation)}</strong><em class="replay-quality quality-${mq}">${escapeHtml(mMeta.symbol)} ${escapeHtml(move.evalText || mMeta.label)}</em>
+    </button></li>`;
+  }).join('');
   replayPlayButton.textContent = replayTimer ? 'Pause' : 'Play';
 
   // Update hidden FEN buffer for Copy FEN and large Syntax Cards
@@ -3416,10 +3812,22 @@ function queueStockfishReview(index, revision) {
         }
       }
 
-      const classification = classifyEngineReview(before, after, queued.color, bestMoveSan, before.bestMoveUci, state.history[index].uci);
-      Object.assign(state.history[index], classification, {
-        bestMoveUci: before.bestMoveUci || state.history[index].uci,
-        bestMoveSan: bestMoveSan || state.history[index].notation,
+      const moveEntry = state.history[index];
+      const matBefore = queued.boardBefore ? materialBalance(queued.boardBefore) * (queued.color === 'white' ? 1 : -1) : 0;
+      const posAfter = state.positions[index + 1]?.board || null;
+      const matAfter = posAfter ? materialBalance(posAfter) * (queued.color === 'white' ? 1 : -1) : matBefore;
+      const moveMeta = {
+        isCapture: Boolean(moveEntry.capturedPiece),
+        isCheck: String(moveEntry.notation || '').includes('+') || String(moveEntry.notation || '').includes('#'),
+        isPromotion: String(moveEntry.notation || '').includes('='),
+        tacticalCount: (moveEntry.tacticalEvents?.items || []).length,
+        hasTactic: (moveEntry.tacticalEvents?.items || []).length > 0,
+        isSacrifice: (matBefore - matAfter) >= 1.5,
+      };
+      const classification = classifyEngineReview(before, after, queued.color, bestMoveSan, before.bestMoveUci, moveEntry.uci, moveMeta);
+      Object.assign(moveEntry, classification, {
+        bestMoveUci: before.bestMoveUci || moveEntry.uci,
+        bestMoveSan: bestMoveSan || moveEntry.notation,
       });
 
       // Update saved match transcript in local history if game already ended
@@ -3438,8 +3846,8 @@ function queueStockfishReview(index, revision) {
       if (state.gameRevision !== revision || state.history[index]?.fenBefore !== queued.fenBefore) return;
       const moveEntry = state.history[index];
       Object.assign(moveEntry, {
-        quality: 'good',
-        label: 'Good',
+        quality: 'best',
+        label: 'Best',
         evalText: '0.00',
         note: 'Quick positional estimate: keeps pieces coordinated.',
       });
@@ -3467,38 +3875,64 @@ function formatWhitePerspectiveEval(afterScore, moverColor) {
   return `${whiteCp >= 0 ? '+' : ''}${whiteCp.toFixed(2)}`;
 }
 
-function classifyEngineReview(before, after, mover, bestMoveSan, bestMoveUci, playedUci) {
+function classifyEngineReview(before, after, mover, bestMoveSan, bestMoveUci, playedUci, moveMeta = {}) {
   const beforeValue = scoreForSide(before);
   const afterValue = -scoreForSide(after);
   const centipawnLoss = Math.max(0, beforeValue - afterValue);
   const evalText = formatWhitePerspectiveEval(after, mover);
+  const isTopEngineMove = Boolean(bestMoveUci && bestMoveUci === playedUci);
   const missedMate = before.type === 'mate' && before.value > 0 && !(after.type === 'mate' && after.value < 0);
   const allowedMate = after.type === 'mate' && after.value > 0;
   const deliveredMate = (after.type === 'mate' && after.value < 0) || (after.type === 'mate' && after.value === 0);
   const bestHint = bestMoveSan && bestMoveUci !== playedUci ? ` Stockfish preferred ${bestMoveSan} (${bestMoveUci}).` : '';
 
+  // 1. Brilliant (!!)
   if (deliveredMate) {
-    return { quality: 'brilliant', label: 'Brilliant', evalText, note: `Forced checkmate sequence (${evalText}) — decisive finishing blow.` };
+    return { quality: 'brilliant', label: 'Brilliant', centipawnLoss: 0, evalText, note: `Forced checkmate sequence (${evalText}) — decisive finishing blow.` };
   }
+  if ((centipawnLoss <= 20 && afterValue >= 120 && moveMeta.isSacrifice) || (isTopEngineMove && moveMeta.tacticalCount >= 2 && afterValue >= 180)) {
+    return { quality: 'brilliant', label: 'Brilliant', centipawnLoss, evalText, note: `Brilliant tactical strike (${evalText}) — seizes a winning initiative.` };
+  }
+
+  // 2. Miss (✕) — Missed a forced mate or decisive winning opportunity
   if (missedMate) {
-    return { quality: 'blunder', label: 'Blunder', evalText, note: `Missed a forced mate in ${Math.abs(before.value)}.${bestHint}` };
+    return { quality: 'miss', label: 'Miss', centipawnLoss, evalText, note: `Missed a forced mate in ${Math.abs(before.value)}.${bestHint}` };
   }
+
+  // 3. Blunder (??) — Allows forced mate
   if (allowedMate) {
-    return { quality: 'blunder', label: 'Blunder', evalText, note: `Allows a forced mate in ${Math.abs(after.value)}.${bestHint}` };
+    return { quality: 'blunder', label: 'Blunder', centipawnLoss, evalText, note: `Allows a forced mate in ${Math.abs(after.value)}.${bestHint}` };
   }
-  if (centipawnLoss <= 12 || (bestMoveUci && bestMoveUci === playedUci)) {
-    return { quality: 'best', label: 'Best', evalText, note: `Top engine choice (${evalText}); maintains maximum pressure.` };
+
+  // 4. Great (!) — Pivotal, sharp, or only-good move
+  const isCriticalGreat =
+    (centipawnLoss <= 25 && (moveMeta.hasTactic || moveMeta.isCheck || moveMeta.isPromotion)) ||
+    (centipawnLoss <= 22 && beforeValue <= 60 && afterValue >= 140) ||
+    (centipawnLoss <= 16 && Math.abs(beforeValue) >= 120 && Math.abs(beforeValue) <= 350 && moveMeta.isCapture);
+  if (isCriticalGreat) {
+    return { quality: 'great', label: 'Great', centipawnLoss, evalText, note: `Critical high-impact move (${evalText}) that sharpens or saves the position.` };
   }
-  if (centipawnLoss <= 40) {
-    return { quality: 'excellent', label: 'Excellent', evalText, note: `Within ${(centipawnLoss / 100).toFixed(2)} pawns of Stockfish’s top line (${evalText}).${bestHint}` };
+
+  // 5. Best (★) — Top engine choice or strong accurate continuation
+  if (isTopEngineMove || centipawnLoss <= 65) {
+    const note = isTopEngineMove || centipawnLoss <= 15
+      ? `Top engine choice (${evalText}); maintains maximum pressure.`
+      : `Accurate continuation (${evalText}); within ${(centipawnLoss / 100).toFixed(2)} pawns of Stockfish’s top line.${bestHint}`;
+    return { quality: 'best', label: 'Best', centipawnLoss, evalText, note };
   }
-  if (centipawnLoss <= 100) {
-    return { quality: 'good', label: 'Good', evalText, note: `Solid continuation (${evalText}); gives up ${(centipawnLoss / 100).toFixed(2)} pawns.${bestHint}` };
+
+  // 6. Miss (✕) — Lets a clearly winning tactical advantage slip away without losing the game outright
+  if ((beforeValue >= 220 && afterValue <= 90 && centipawnLoss >= 140) || (beforeValue >= 150 && afterValue <= 30 && centipawnLoss >= 130 && centipawnLoss <= 280)) {
+    return { quality: 'miss', label: 'Miss', centipawnLoss, evalText, note: `Missed a golden chance to press a winning edge (${evalText}).${bestHint}` };
   }
-  if (centipawnLoss <= 220) {
-    return { quality: 'inaccuracy', label: 'Inaccuracy', evalText, note: `Drops ${(centipawnLoss / 100).toFixed(2)} pawns of evaluation (${evalText}).${bestHint}` };
+
+  // 7. Mistake (?)
+  if (centipawnLoss <= 210) {
+    return { quality: 'mistake', label: 'Mistake', centipawnLoss, evalText, note: `Drops ${(centipawnLoss / 100).toFixed(2)} pawns of evaluation (${evalText}).${bestHint}` };
   }
-  return { quality: 'blunder', label: 'Blunder', evalText, note: `Loses ${(centipawnLoss / 100).toFixed(2)} pawns of evaluation (${evalText}).${bestHint}` };
+
+  // 8. Blunder (??)
+  return { quality: 'blunder', label: 'Blunder', centipawnLoss, evalText, note: `Serious blunder losing ${(centipawnLoss / 100).toFixed(2)} pawns (${evalText}).${bestHint}` };
 }
 
 function positionalScore(board, color) {
@@ -3531,13 +3965,14 @@ function positionNote() {
 }
 
 function buildSummary(history = state.history) {
-  const weakMove = history.find((entry) => ['blunder', 'inaccuracy'].includes(entry.quality));
+  const weakMove = history.find((entry) => ['blunder', 'miss', 'mistake'].includes(normalizeMoveQuality(entry.quality)));
   if (weakMove) {
-    return `${weakMove.notation} (UCI: ${weakMove.uci || '—'}) was the key turning point${weakMove.bestMoveSan ? ` — compare it with Stockfish’s recommended ${weakMove.bestMoveSan}` : ''}.`;
+    const label = MOVE_CLASS_META[normalizeMoveQuality(weakMove.quality)]?.label || 'Turning point';
+    return `${weakMove.notation} (${label}, UCI: ${weakMove.uci || '—'}) was the key turning point${weakMove.bestMoveSan ? ` — compare it with Stockfish’s recommended ${weakMove.bestMoveSan}` : ''}.`;
   }
   const castles = history.find((entry) => entry.notation.startsWith('O-O'));
   if (castles) return 'King safety and rook coordination were real strengths throughout this game.';
-  return 'Your position stayed coherent. Use the FEN and PGN syntax above to explore deeper variations.';
+  return 'Your position stayed coherent. Use the Opening & Strategy insights and comparison panel above to review key moments.';
 }
 
 function formatClock(seconds) {
@@ -4848,6 +5283,30 @@ replayMoveList.addEventListener('click', (event) => {
 });
 analysisMatchSelect?.addEventListener('change', (event) => {
   openHistoricalMatchInAnalysis(event.target.value);
+});
+document.querySelector('#moveTypeFilterBar')?.addEventListener('click', (event) => {
+  const btn = event.target.closest('[data-quality-filter]');
+  if (!btn) return;
+  setReviewQualityFilter(btn.dataset.qualityFilter);
+});
+document.querySelector('#comparisonMovesList')?.addEventListener('click', (event) => {
+  const row = event.target.closest('[data-compare-quality]');
+  if (!row) return;
+  const q = row.dataset.compareQuality;
+  setReviewQualityFilter(activeReviewQualityFilter === q ? 'all' : q);
+});
+document.querySelector('#reviewList')?.addEventListener('click', (event) => {
+  const resetBtn = event.target.closest('[data-quality-filter="all"]');
+  if (resetBtn) {
+    setReviewQualityFilter('all');
+  }
+});
+document.querySelector('#comparisonExpandToggle')?.addEventListener('click', () => {
+  comparisonPhasesExpanded = !comparisonPhasesExpanded;
+  const wrap = document.querySelector('#comparisonPhasesWrap');
+  const toggle = document.querySelector('#comparisonExpandToggle');
+  if (wrap) wrap.classList.toggle('is-collapsed', !comparisonPhasesExpanded);
+  if (toggle) toggle.setAttribute('aria-expanded', String(comparisonPhasesExpanded));
 });
 document.querySelector('#copyFenButton')?.addEventListener('click', () => {
   const fenText = document.querySelector('#analysisFenCode')?.textContent || '';
