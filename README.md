@@ -472,35 +472,49 @@ Additional customization:
 
 ---
 
-# 🖥️ Screenshots
+# 📸 Application Screenshots
 
-### Landing Page
+## Home & Match History
 
-![Knightfall Landing Page](screenshots/landing-page.png)
+The Knightfall dashboard provides access to dedicated chess workspaces, recent matches, and cloud-synchronized game archives.
 
-### AI Match Setup
+![Knightfall Home Dashboard](screenshots/home-dashboard.webp)
 
-![AI Match Setup](screenshots/ai-settings.png)
+## Play Arena
 
-### Online Matchmaking
+Challenge Stockfish-powered AI opponents, customize your board, select time controls, or play against other players.
 
-![Online Matchmaking](screenshots/online-matchmaking.png)
+![Knightfall Play Arena](screenshots/play-arena-ai.webp)
 
-### Gameplay
+### Online Multiplayer
 
-![Knightfall Gameplay](screenshots/gameplay.png)
+Play through public matchmaking or create private six-digit rooms to challenge friends.
 
-### Move Analysis
+![Knightfall Online Multiplayer](screenshots/online-multiplayer.webp)
 
-![Move Analysis](screenshots/analysis.png)
+## Analysis Studio
 
-### Interactive Replay
+Review completed games with Stockfish 18, explore opening insights, filter move classifications, and compare player performance.
 
-![Interactive Replay](screenshots/replay.png)
+![Knightfall Analysis Studio](screenshots/analysis-studio.webp)
 
-### Board Themes
+## Chess Academy
 
-![Knightfall Board Themes](screenshots/themes.gif)
+Learn chess through interactive lessons, guided board exercises, assessments, and progress tracking.
+
+![Knightfall Chess Academy](screenshots/chess-academy-dashboard.webp)
+
+### Interactive Learning Curriculum
+
+Explore the progressive curriculum, unlock lessons, practice chess concepts, and complete five-mark assessments.
+
+![Knightfall Academy Curriculum](screenshots/academy-curriculum.webp)
+
+## Cloud Match History
+
+Access separate AI and online match archives, copy FEN snapshots, export PGN game records, and reopen matches in Analysis Studio.
+
+![Knightfall Match History](screenshots/match-history.webp)
 
 ---
 
