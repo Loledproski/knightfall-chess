@@ -32,7 +32,7 @@
 ## 📸 Preview
 
 <p align="center">
-  <img src="screenshots/landing-page.png" width="100%" alt="Knightfall Chess Landing Page">
+  <img src="screenshots/home-dashboard.webp" width="100%" alt="Knightfall Chess Landing Page">
 </p>
 
 ---
@@ -474,7 +474,7 @@ Additional customization:
 
 # 📸 Application Screenshots
 
-## Home & Match History
+## Home
 
 The Knightfall dashboard provides access to dedicated chess workspaces, recent matches, and cloud-synchronized game archives.
 
