@@ -1,13 +1,9 @@
 # ♞ Knightfall Chess
 
 <p align="center">
-  <img src="screenshots/knightfall-logo.png" width="110" alt="Knightfall Chess Logo">
-</p>
-
-<h3 align="center">Play the move. Know the story.</h3>
-
-<p align="center">
-  A complete browser-based chess platform combining intelligent AI opponents, real-time multiplayer, Stockfish-powered analysis, cloud-synchronized match history, and an interactive chess learning academy.
+  <b>Play the move. Know the story.</b>
+  <br><br>
+  A modern chess platform combining AI opponents, real-time multiplayer, Stockfish-powered game analysis, and an interactive chess learning academy.
 </p>
 
 <p align="center">
@@ -15,7 +11,7 @@
     <img src="https://img.shields.io/badge/▶_PLAY_KNIGHTFALL-CCFF4D?style=for-the-badge&labelColor=10241B" alt="Play Knightfall">
   </a>
   <a href="https://github.com/Loledproski/knightfall-chess">
-    <img src="https://img.shields.io/badge/SOURCE_CODE-GitHub-173026?style=for-the-badge&logo=github" alt="GitHub">
+    <img src="https://img.shields.io/badge/SOURCE_CODE-GitHub-173026?style=for-the-badge&logo=github" alt="Source Code">
   </a>
 </p>
 
@@ -24,122 +20,97 @@
   <img src="https://img.shields.io/badge/Node.js-20%2B-339933?style=flat-square&logo=node.js&logoColor=white">
   <img src="https://img.shields.io/badge/Stockfish-18-B45309?style=flat-square">
   <img src="https://img.shields.io/badge/Firebase-Authentication%20%26%20Firestore-FFCA28?style=flat-square&logo=firebase">
-  <img src="https://img.shields.io/badge/Three.js-3D%20Graphics-black?style=flat-square&logo=threedotjs">
   <img src="https://img.shields.io/badge/WebSocket-Real--Time-2563EB?style=flat-square">
-  <img src="https://img.shields.io/badge/Hosted_on-Render-173026?style=flat-square&logo=render">
+  <img src="https://img.shields.io/badge/Three.js-3D%20Graphics-black?style=flat-square&logo=threedotjs">
+  <img src="https://img.shields.io/badge/Hosted%20on-Render-173026?style=flat-square&logo=render">
   <img src="https://img.shields.io/badge/License-MIT-2E7D32?style=flat-square">
 </p>
 
 ---
 
-## ♟️ Overview
+## 📸 Preview
 
-**Knightfall Chess** is a modern chess platform designed to bring competitive gameplay, intelligent game analysis, and structured chess education together in one application.
-
-Rather than offering just a traditional chessboard, Knightfall provides four dedicated workspaces:
-
-- **Home & History:** Access your chess activity and synchronized match archives.
-- **Play Arena:** Play locally, challenge AI opponents, or compete against other players online.
-- **Analysis Studio:** Review games using Stockfish 18, explore move classifications, and understand your decisions.
-- **Chess Academy:** Learn chess through interactive lessons, practical board exercises, and assessments.
-
-The platform combines a lightweight Vanilla JavaScript frontend, a custom Node.js server, WebSocket-based multiplayer communication, Firebase cloud services, and a browser-integrated Stockfish engine.
-
-**Play here:** https://knightfall-chess.onrender.com
-
-**Repository:** https://github.com/Loledproski/knightfall-chess
+<p align="center">
+  <img src="screenshots/landing-page.png" width="100%" alt="Knightfall Chess Landing Page">
+</p>
 
 ---
 
-# ✨ Key Features
+## ♟️ About Knightfall
 
-| Feature | Description |
-|---|---|
-| 🤖 AI Chess | 10 progressive difficulty levels |
-| 👑 Legendary Rivals | Five unlockable historical and modern chess opponents |
-| 🌐 Online Multiplayer | Real-time public matchmaking |
-| 🔐 Private Rooms | Six-digit rooms for playing with friends |
-| 🧠 Stockfish 18 | Engine-powered chess analysis |
-| 📊 Game Review | Move classifications and player comparison |
-| 🎬 Interactive Replay | Move-by-move game navigation |
-| 🎓 Chess Academy | Six learning modules and 18 interactive lessons |
-| 📝 Assessments | Five-mark lesson tests with progression |
-| ☁️ Cloud History | Firebase authentication and synchronized match archives |
-| 📋 Game Export | Copy FEN and PGN notation |
-| 🎨 Board Customization | Six handcrafted board themes |
-| 🌙 Appearance | Light and dark modes |
-| 📱 Responsive Design | Desktop and mobile-friendly interface |
-| ♞ 3D Visuals | Three.js-powered knight presentation |
+Knightfall Chess is a browser-based chess platform designed to bring competitive gameplay, intelligent analysis, and interactive chess education together in one application.
+
+Players can challenge AI opponents, compete with friends through real-time multiplayer, analyze completed games using Stockfish 18, and improve their chess knowledge through a structured learning academy.
+
+Knightfall goes beyond traditional chess gameplay by helping players understand their decisions, identify mistakes, recognize tactical opportunities, and track their improvement.
+
+### Four Dedicated Workspaces
+
+- **Home & History:** Navigate the platform and access saved matches.
+- **Play Arena:** Play locally, challenge AI opponents, or compete online.
+- **Analysis Studio:** Review games using Stockfish 18 and detailed performance statistics.
+- **Chess Academy:** Learn chess through guided lessons, interactive exercises, and assessments.
 
 ---
 
-# 🏠 1. Home & Match History
+# ✨ Highlights
 
-The home dashboard acts as the central navigation hub for Knightfall.
-
-It provides quick access to the platform's dedicated workspaces and personal chess activity.
-
-### Features
-
-- Dedicated navigation for all four workspaces.
-- Google account sign-in and sign-out.
-- Personalized player identity.
-- Quick access to AI and online gameplay.
-- Match history overview.
-- Direct access to previous games.
-- Navigation between Play Arena, Analysis Studio, and Chess Academy.
-- Light and dark appearance modes.
+- ♟ Local Pass-and-Play Chess
+- 🤖 10-Level AI Challenge Ladder
+- 👑 Five Unlockable Legendary Chess Opponents
+- 🌐 Real-Time Online Multiplayer
+- 🔐 Six-Digit Private Friend Rooms
+- 🧠 Stockfish 18 WebAssembly Engine
+- 📊 Detailed Game Analysis and Player Comparison
+- 📖 Recognition of 60+ Classic Chess Openings
+- 🎬 Interactive Game Replay
+- ⚡ Six Tactical Event Animations
+- 🎓 Interactive Chess Academy
+- 📝 Five-Mark Lesson Assessments
+- ☁️ Firebase Authentication and Cloud Match History
+- 📋 FEN and PGN Export
+- 🎨 Six Handcrafted Board Themes
+- 🌙 Light and Dark Mode
+- 📱 Responsive User Interface
 
 ---
 
-# ⚔️ 2. Play Arena
+# ⚔️ Features
 
-The Play Arena provides a dedicated environment for playing chess against AI opponents or other players.
+## 1. Chess Gameplay
 
-Players can configure their game mode, time control, playing side, and board appearance.
+Knightfall provides multiple ways to experience chess.
 
-## Game Modes
+### Local Pass-and-Play
 
-### Local Game
+- Two-player gameplay on the same device.
+- Select your playing side.
+- Interactive chessboard.
+- Move history and captured-piece tracking.
+- Live chess clocks.
 
-Play chess locally on the same device.
+### AI Challenge
 
-- Choose White or Black.
-- Select your preferred time control.
-- Play using the interactive 2D chessboard.
-- Track captured pieces and moves.
-- Enjoy complete chess rule validation.
+Challenge progressively stronger AI opponents across ten difficulty levels.
 
-### Play the AI
-
-Challenge increasingly difficult computer opponents through the Knightfall AI ladder.
-
-- 10 progressive difficulty levels.
-- Beginner-friendly AI opponents.
-- Advanced Stockfish-powered opponents.
-- Five unlockable legendary rivals.
-- Configurable playing side.
-- Multiple time controls.
-- Live move tracking and captured-piece display.
-
-## AI Challenge Ladder
-
-| Level | Opponent | Approximate Elo |
+| Level | Opponent | Approximate Strength |
 |---|---|---:|
-| 01 | Beginner | 400 |
-| 02 | Apprentice | 700 |
-| 03 | Intermediate | 1000 |
-| 04 | Advanced | 1300 |
-| 05 | Master | 1600 |
-| 06 | Paul Morphy | 1900 |
-| 07 | José Raúl Capablanca | 2200 |
-| 08 | Bobby Fischer | 2500 |
-| 09 | Garry Kasparov | 2900 |
+| 1 | Beginner | 400 |
+| 2 | Apprentice | 700 |
+| 3 | Intermediate | 1000 |
+| 4 | Advanced | 1300 |
+| 5 | Master | 1600 |
+| 6 | Paul Morphy | 1900 |
+| 7 | José Raúl Capablanca | 2200 |
+| 8 | Bobby Fischer | 2500 |
+| 9 | Garry Kasparov | 2900 |
 | 10 | Magnus Carlsen | 3200+ |
 
-The first five levels provide a progressive difficulty ladder, while the remaining five introduce legendary chess challenges.
+The first five opponents provide progressive difficulty, followed by five legendary chess challenges.
 
-## Time Controls
+*Strength values are configured opponent labels, not official FIDE ratings.*
+
+### Time Controls
 
 | Duration | Format |
 |---|---|
@@ -148,9 +119,294 @@ The first five levels provide a progressive difficulty ladder, while the remaini
 | 30 Minutes | Rapid |
 | 60 Minutes | Classical |
 
-## Board Worlds
+### Chess Rules
 
-Customize the appearance of the chessboard using six handcrafted themes.
+- Legal piece movement.
+- Check and checkmate detection.
+- Stalemate and draw handling.
+- Castling.
+- En passant.
+- Pawn promotion.
+- Turn management.
+- Move notation.
+- Clock management.
+
+---
+
+## 2. Real-Time Online Multiplayer
+
+Knightfall uses a custom Node.js WebSocket server to coordinate multiplayer games.
+
+### Public Matchmaking
+
+- Join the matchmaking queue.
+- Automatically find another waiting player.
+- Real-time move synchronization.
+- Shared game state.
+- Multiple time controls.
+
+### Private Rooms
+
+Challenge friends using private six-digit room codes.
+
+- Create a private room.
+- Generate a unique room code.
+- Share the code with a friend.
+- Join an existing room.
+- Start a private match.
+
+### Multiplayer Interaction
+
+- Real-time move updates.
+- Player profile information.
+- In-game chat.
+- Draw offers and responses.
+- Rematch requests.
+- Resignation.
+- Reconnection and game-state synchronization.
+
+---
+
+## 3. Stockfish 18 Analysis Studio
+
+Knightfall integrates Stockfish 18 through WebAssembly to provide engine-powered chess analysis directly in the browser.
+
+The Analysis Studio helps players understand the quality of their moves and the decisions that shaped a completed game.
+
+### Engine Features
+
+- Stockfish 18 WebAssembly integration.
+- Position evaluation.
+- Best-move recommendations.
+- Move-by-move analysis.
+- Centipawn-loss-based evaluation.
+- SAN and UCI move notation.
+- Interactive board replay.
+- Engine-assisted game review.
+
+### Move Classification
+
+Knightfall classifies moves into six primary categories:
+
+| Classification | Symbol | Description |
+|---|---|---|
+| Brilliant | !! | Exceptional move |
+| Great | ! | Particularly strong move |
+| Best | ★ | Strong or engine-preferred move |
+| Mistake | ? | Significant error |
+| Miss | ✕ | Missed opportunity |
+| Blunder | ?? | Major mistake |
+
+Additional move-quality information can be displayed through the detailed analysis interface.
+
+### Interactive Move Filters
+
+Players can filter their move history using the six classifications.
+
+- Brilliant
+- Great
+- Best
+- Mistake
+- Miss
+- Blunder
+
+The filters help identify specific decisions and review important moments in a game.
+
+---
+
+## 4. Opening Recognition & Strategy Insights
+
+The Analysis Studio includes an opening recognition system covering more than 60 classic chess openings and variations.
+
+### Features
+
+- Opening-name recognition.
+- Opening-line identification.
+- Opening progression tracking.
+- Best-line adherence.
+- Strategic explanations.
+- Opening performance insights.
+
+Players can understand how their opening choices compare with established chess theory.
+
+---
+
+## 5. Player Comparison Dashboard
+
+Knightfall provides a dedicated White-versus-Black performance comparison.
+
+### Performance Statistics
+
+- Separate White and Black accuracy percentages.
+- Move-quality distribution.
+- Brilliant, Great, Best, Mistake, Miss and Blunder counts.
+- Estimated game-performance ratings.
+
+### Game Phase Breakdown
+
+The game is divided into three phases:
+
+| Phase | Ply Range |
+|---|---|
+| Opening | 1–16 |
+| Middlegame | 17–48 |
+| Endgame | 49 onwards |
+
+Each player's performance is evaluated separately across these phases.
+
+The comparison panel can be expanded or collapsed to focus on the statistics that matter.
+
+*Accuracy and game-performance ratings are application-generated estimates, not official Elo or FIDE ratings.*
+
+---
+
+## 6. Interactive Game Replay
+
+Revisit completed games through an interactive replay interface.
+
+- Previous and next move navigation.
+- Full game replay.
+- Position reconstruction.
+- Move notation.
+- Engine evaluations.
+- Move-quality indicators.
+- Tactical event visualization.
+
+Replay makes it easier to understand how a position developed and where a game changed direction.
+
+---
+
+## 7. Tactical Event Animations
+
+Knightfall includes six tactical animation types that provide visual feedback during gameplay and replay.
+
+| Event | Visual Feedback |
+|---|---|
+| Capture | Impact and capture effects |
+| Exchange | Material trade visualization |
+| Check | King danger and check notification |
+| Fork | Multiple-target tactical indicators |
+| Castling | Coordinated king and rook movement |
+| En Passant | Special diagonal capture effect |
+
+These animations help players recognize important chess events and make tactical moments more engaging.
+
+---
+
+## 8. Knightfall Chess Academy
+
+**Learn chess step by step, from the fundamentals to practical play.**
+
+The Chess Academy is an interactive learning environment designed for beginners.
+
+It combines structured explanations, visual demonstrations, guided board practice, and assessments.
+
+### Learning Curriculum
+
+The Academy contains six progressive modules and 18 interactive lessons.
+
+| Module | Subject |
+|---|---|
+| 1 | Introduction to Chess |
+| 2 | Learning Every Chess Piece |
+| 3 | Special Chess Rules |
+| 4 | Chess Tactics |
+| 5 | Chess Strategy |
+| 6 | Practical Chess Training |
+
+### Four-Stage Learning System
+
+**Stage 1 – Introduction**
+
+Learn the concept through structured explanations and examples.
+
+**Stage 2 – Demonstration**
+
+Explore chess positions with guided visual demonstrations.
+
+**Stage 3 – Interactive Practice**
+
+Solve exercises directly on an interactive chessboard.
+
+**Stage 4 – Assessment**
+
+Test your understanding through an interactive lesson assessment.
+
+### Five-Mark Assessments
+
+- Five-mark lesson tests where configured.
+- Multiple-choice questions.
+- Board-based challenges.
+- Automatic answer evaluation.
+- Explanations and feedback.
+- 80% passing requirement.
+- Progressive lesson unlocking.
+
+Some advanced assessment content can use a different maximum mark value.
+
+### Learning Progress
+
+The Academy tracks:
+
+- Completed lessons.
+- Assessment scores.
+- Learning streaks.
+- Unlocked lessons.
+- Learning progress.
+- Topics requiring revision.
+
+---
+
+## 9. Authentication & Cloud Match History
+
+Knightfall integrates Firebase Authentication and Cloud Firestore.
+
+### Authentication
+
+- Google sign-in.
+- User profile information.
+- Guest gameplay.
+- Account-linked match history.
+
+### Match History
+
+Matches are organized into separate archives:
+
+- AI Opponent Matches.
+- Online Multiplayer Matches.
+
+Guest matches can be maintained locally, while authenticated users can use cloud synchronization.
+
+### Game Records
+
+Saved match information can include:
+
+- Opponent details.
+- Game result.
+- Player color.
+- Time control.
+- Move count.
+- PGN notation.
+- Final FEN position.
+- Match timestamp.
+
+### FEN & PGN
+
+**FEN – Forsyth–Edwards Notation**
+
+Stores a particular chessboard position.
+
+**PGN – Portable Game Notation**
+
+Stores a complete chess game move sequence.
+
+These formats allow players to preserve, export, and share chess records.
+
+---
+
+## 10. Customization & Visual Experience
+
+Knightfall provides six handcrafted chessboard themes.
 
 - Classic
 - Medieval
@@ -159,363 +415,78 @@ Customize the appearance of the chessboard using six handcrafted themes.
 - Luxury
 - Fun
 
-## Chess Rules & Gameplay
+Additional customization:
 
-Knightfall supports the essential rules and mechanics of standard chess:
-
-- Legal move validation.
-- Castling.
-- En passant.
-- Pawn promotion.
-- Check detection.
-- Checkmate detection.
-- Stalemate detection.
-- Draw handling.
-- Live chess clocks.
-- Captured-piece tracking.
-- Algebraic move notation.
-
-## Tactical Animations
-
-The playing experience includes visual feedback for important chess events.
-
-- Piece captures and exchanges.
-- Check alerts.
-- Fork-related tactical feedback.
-- Castling animations.
-- En passant visual effects.
-- Pawn promotion celebrations.
+- Light and dark mode.
+- Responsive interface.
+- Board flipping.
+- Sound controls.
+- Custom player avatars.
+- Tactical animations.
+- Three.js-powered 3D visual elements.
 
 ---
 
-# 🌐 3. Online Multiplayer
+# 📸 Screenshots
 
-Knightfall includes a real-time multiplayer system built using WebSocket communication and a custom Node.js server.
+## Landing Page
 
-Players can compete against randomly matched opponents or invite friends through private rooms.
+The central landing experience introduces Knightfall and its chess workspaces.
 
-## Public Matchmaking
+![Knightfall Landing Page](screenshots/landing-page.png)
 
-- Join the public matchmaking queue.
-- Automatically pair with another waiting player.
-- Synchronize moves between players.
-- Maintain shared game state.
-- Support multiple time controls.
-- Receive live opponent updates.
+## Online Matchmaking
 
-## Private Friend Rooms
+Find opponents through real-time matchmaking.
 
-Create private matches using a six-digit room code.
+![Online Matchmaking](screenshots/online-matchmaking.png)
 
-1. Create a private room.
-2. Generate a six-digit code.
-3. Share the code with a friend.
-4. Join the same room.
-5. Start your match.
+## AI Match Setup
 
-## Multiplayer Features
+Configure your opponent, time control, playing side, and board theme.
 
-- Real-time move synchronization.
-- Shared game state.
-- Player profile information.
-- Draw offers and responses.
-- Rematch requests.
-- In-game chat.
-- Resignation handling.
-- Player reconnection.
-- Game-state synchronization after reconnection.
+![AI Match Setup](screenshots/ai-settings.png)
 
-The multiplayer experience is designed to keep both players synchronized throughout the match.
+## Gameplay
 
----
+Experience interactive chess gameplay with live clocks and move tracking.
 
-# 🧠 4. Analysis Studio
+![Knightfall Gameplay](screenshots/gameplay.png)
 
-The Analysis Studio is a dedicated workspace for understanding chess games in depth.
+## Stockfish Analysis
 
-Powered by the Stockfish 18 chess engine, it allows players to inspect positions, evaluate moves, and compare their performance.
+Explore move classifications and engine-powered analysis.
 
-## Stockfish 18 Engine
-
-- Browser-integrated Stockfish 18.
-- WebAssembly-based engine execution.
-- Engine evaluation of chess positions.
-- Best-move recommendations.
-- Move-by-move analysis.
-- SAN and UCI move notation.
-- Position inspection on an interactive 2D board.
-
-## Move Classification
-
-Knightfall categorizes moves to help players understand the quality of their decisions.
-
-| Classification | Description |
-|---|---|
-| Brilliant | Exceptional tactical or strategic move |
-| Great | Particularly strong move |
-| Best | Engine-preferred move |
-| Excellent | Very strong move |
-| Good | Solid move |
-| Book | Recognized opening theory |
-| Inaccuracy | Small loss of advantage |
-| Mistake | Significant error |
-| Blunder | Major loss of advantage |
-| Miss | Missed opportunity |
-
-## Opening & Strategy Recognition
-
-The analysis system recognizes more than 60 classic chess openings and provides opening-related insights.
-
-Players can examine:
-
-- Opening identification.
-- Opening line progression.
-- Strategic plans.
-- Moves played outside the opening repertoire.
-- How closely the game followed established theory.
-
-## Game Review & Comparison
-
-Analyze the performance of both players.
-
-- Player-by-player comparison.
-- Accuracy statistics.
-- Move-quality distribution.
-- Brilliant, great, best, mistake, miss, and blunder classifications.
-- Opening and strategic insights.
-- Move-by-move evaluation.
+![Stockfish Analysis](screenshots/analysis.png)
 
 ## Interactive Replay
 
-Revisit completed games through an interactive replay interface.
+Navigate through completed games and review individual positions.
 
-- Navigate forward and backward through moves.
-- Replay the complete game.
-- Inspect individual board positions.
-- Review move classifications.
-- Compare played moves with engine recommendations.
-- Follow the complete game history.
+![Interactive Replay](screenshots/replay.png)
 
----
+## Board Themes
 
-# 🎓 5. Knightfall Chess Academy
+Personalize the chessboard with six visual themes.
 
-**From zero knowledge to confident chess player.**
-
-Knightfall Chess Academy is an interactive learning environment designed to teach chess progressively.
-
-Instead of relying only on written explanations, the Academy uses visual demonstrations, interactive chessboards, guided exercises, and assessments.
-
-## Learning Curriculum
-
-The Academy consists of six progressive learning modules and 18 interactive lessons.
-
-| Module | Subject | Learning Focus |
-|---|---|---|
-| 1 | Introduction to Chess | Chessboard, files, ranks, setup and turn order |
-| 2 | Learning Every Chess Piece | Piece movement, captures and restrictions |
-| 3 | Special Chess Rules | Castling, en passant and pawn promotion |
-| 4 | Chess Tactics | Forks, pins, skewers and tactical patterns |
-| 5 | Chess Strategy | Positioning, planning and strategic concepts |
-| 6 | Practical Chess | Applying knowledge through practical play |
-
-## Interactive Lesson Structure
-
-Every lesson follows a guided learning process.
-
-**Stage 1 – Concept Introduction**
-
-Understand the chess concept through structured explanations.
-
-**Stage 2 – Visual Demonstration**
-
-Explore chess positions with highlighted squares and guided examples.
-
-**Stage 3 – Interactive Board Exercises**
-
-Practice concepts directly on an interactive chessboard using actual chess moves.
-
-**Stage 4 – Lesson Summary**
-
-Review important concepts before attempting the assessment.
-
-## Five-Mark Knowledge Assessment
-
-Every lesson includes a five-mark assessment designed to test whether the learner has understood the topic.
-
-Assessment features:
-
-- Multiple-choice questions.
-- Board-based challenges.
-- Automatic answer evaluation.
-- Explanations for answers.
-- Score calculation.
-- Pass/fail feedback.
-- 80% passing requirement.
-- Progression through lesson prerequisites.
-
-## Learning Progress Dashboard
-
-Track your improvement through:
-
-- Lessons completed.
-- Overall assessment score.
-- Learning streak.
-- Current learning module.
-- Unlocked lessons.
-- Weak-topic and revision tracking.
-- Marks earned.
-
-The Academy encourages structured learning by requiring learners to demonstrate their understanding before progressing.
+![Board Themes](screenshots/themes.gif)
 
 ---
 
-# ☁️ 6. Authentication & Cloud Match History
+# 🏗️ System Architecture
 
-Knightfall integrates Firebase Authentication and Cloud Firestore to support personalized accounts and synchronized game records.
-
-## Google Authentication
-
-- Sign in using Google.
-- Sign out securely.
-- Personalized player identity.
-- Account-linked match history.
-- Guest gameplay without mandatory sign-in.
-
-## Match Archives
-
-Match history is organized into two separate sections.
-
-### AI Opponent Matches
-
-View completed games against Knightfall AI rivals.
-
-### Online Matches
-
-Access previously completed multiplayer games.
-
-## Local & Cloud Persistence
-
-- Guest match history is stored locally.
-- Signed-in users can synchronize supported match records with Firestore.
-- Match archives are associated with the authenticated account.
-- Previously saved games can be reopened for analysis.
-
-## FEN Export
-
-**Forsyth–Edwards Notation**
-
-FEN stores an individual chessboard position in a compact text format.
-
-It includes:
-
-- Piece placement.
-- Active player.
-- Castling availability.
-- En passant target square.
-- Halfmove clock.
-- Fullmove number.
-
-Use FEN to save or share a particular board position.
-
-## PGN Export
-
-**Portable Game Notation**
-
-PGN stores the complete move sequence of a chess game.
-
-Use PGN to:
-
-- Export completed games.
-- Share matches.
-- Preserve game records.
-- Import games into compatible chess software.
-- Review games using external chess engines.
-
----
-
-# 🎨 7. UI & Visual Experience
-
-Knightfall combines a modern chess-focused interface with responsive layouts and custom visual elements.
-
-### Interface Features
-
-- Dark emerald visual theme.
-- Lime accent colors.
-- Light and dark appearance modes.
-- Responsive navigation.
-- Dedicated workspace layouts.
-- Interactive chessboard.
-- Smooth piece interactions.
-- Tactical visual effects.
-- Custom Three.js knight hero visual.
-- Six board themes.
-- Mobile-friendly design.
-
----
-
-# 📸 Application Screenshots
-
-The following screenshots showcase the major Knightfall workspaces.
-
-## Home & History
-
-The main dashboard provides access to all chess workspaces and match archives.
-
-![Knightfall Home Dashboard](screenshots/home-dashboard.webp)
-
-## Play Arena – AI Mode
-
-Choose an AI opponent, configure the game, and challenge progressively stronger rivals.
-
-![Play Arena AI](screenshots/play-arena-ai.webp)
-
-## Online Multiplayer
-
-Find public matches or create private six-digit rooms to play with friends.
-
-![Online Multiplayer](screenshots/online-multiplayer.webp)
-
-## Analysis Studio
-
-Explore Stockfish-powered analysis, move classifications, and player comparisons.
-
-![Analysis Studio](screenshots/analysis-studio.webp)
-
-## Chess Academy
-
-Access the learning dashboard, recommended lessons, progress statistics, and revision tracking.
-
-![Chess Academy Dashboard](screenshots/chess-academy-dashboard.webp)
-
-## Interactive Learning Curriculum
-
-Explore six learning modules and interactive lessons with board exercises and five-mark assessments.
-
-![Chess Academy Curriculum](screenshots/academy-curriculum.webp)
-
-## Cloud Match History
-
-Review AI and online matches, copy FEN and PGN records, and reopen completed games in Analysis Studio.
-
-![Match History](screenshots/match-history.webp)
-
----
-
-# 🏗️ 8. System Architecture
-
-Knightfall follows a modular client-server architecture.
+Knightfall follows a client-server architecture with integrated cloud services and browser-based chess engine execution.
 
 ```mermaid
 flowchart TB
-    A["Knightfall Chess Application"]
+    A["Knightfall Chess"]
 
     A --> B["Frontend"]
     A --> C["Node.js Server"]
-    A --> D["Cloud Services"]
+    A --> D["Firebase Services"]
     A --> E["Chess Engine"]
 
-    B --> B1["Home & Match History"]
+    B --> B1["Home & History"]
     B --> B2["Play Arena"]
     B --> B3["Analysis Studio"]
     B --> B4["Chess Academy"]
@@ -525,9 +496,11 @@ flowchart TB
 
     C --> C1["HTTP Server"]
     C --> C2["WebSocket Server"]
-    C --> C3["Public Matchmaking"]
-    C --> C4["Private Rooms"]
-    C --> C5["Assessment API"]
+    C2 --> C3["Public Matchmaking"]
+    C2 --> C4["Private Rooms"]
+    C2 --> C5["Game Synchronization"]
+
+    C --> C6["Academy Assessment API"]
 
     D --> D1["Firebase Authentication"]
     D --> D2["Cloud Firestore"]
@@ -536,71 +509,45 @@ flowchart TB
     E --> E2["WebAssembly"]
 ```
 
-## Frontend Layer
+### Frontend
 
-Built with HTML5, CSS3, and Vanilla JavaScript.
+HTML5, CSS3 and Vanilla JavaScript handle the interface, gameplay, chess analysis, replay, Academy and user interactions.
 
-Responsibilities:
+### Backend
 
-- Rendering the chessboard.
-- Managing gameplay interactions.
-- Handling AI communication.
-- Displaying engine analysis.
-- Managing interactive replay.
-- Rendering Academy lessons.
-- Tracking local progress.
-- Managing user interface preferences.
+Node.js provides HTTP delivery, WebSocket communication, matchmaking, private rooms and assessment validation.
 
-## Backend Layer
+### Cloud Services
 
-Built using Node.js and a custom HTTP/WebSocket implementation.
+Firebase Authentication manages Google sign-in, while Cloud Firestore supports synchronized match records.
 
-Responsibilities:
+### Chess Engine
 
-- Serving application files.
-- Handling application routes.
-- Managing WebSocket connections.
-- Public matchmaking.
-- Private room creation and joining.
-- Multiplayer state synchronization.
-- Reconnection handling.
-- Academy assessment validation.
-
-## Cloud Layer
-
-Firebase provides the cloud infrastructure.
-
-- Firebase Authentication for Google sign-in.
-- Cloud Firestore for synchronized match records.
-- Account-linked game history.
-
-## Chess Engine Layer
-
-Stockfish 18 is integrated through WebAssembly and browser workers to support chess gameplay and analysis.
+Stockfish 18 executes through WebAssembly for browser-based AI gameplay and analysis.
 
 ---
 
-# 🛠️ 9. Technology Stack
+# 🛠️ Technology Stack
 
-| Technology | Application |
+| Technology | Purpose |
 |---|---|
-| HTML5 | Frontend structure |
-| CSS3 | Styling and responsive design |
+| HTML5 | Application structure |
+| CSS3 | Styling and responsive interface |
 | Vanilla JavaScript (ES6+) | Application logic |
 | Node.js | Backend runtime |
-| Native HTTP Server | HTTP requests and application delivery |
+| Native HTTP Server | Application delivery and API handling |
 | WebSockets | Real-time multiplayer |
 | Stockfish 18 | Chess engine and analysis |
 | WebAssembly | Browser-based engine execution |
 | Firebase Authentication | Google authentication |
 | Cloud Firestore | Cloud match storage |
-| Three.js | 3D graphics and visual effects |
+| Three.js | 3D graphics |
 | Render | Application hosting |
 | Git & GitHub | Version control |
 
 ---
 
-# 📂 10. Project Structure
+# 📂 Project Structure
 
 ```text
 knightfall-chess/
@@ -609,13 +556,16 @@ knightfall-chess/
 │   └── Stockfish 18 engine assets
 │
 ├── screenshots/
-│   ├── home-dashboard.webp
-│   ├── play-arena-ai.webp
-│   ├── online-multiplayer.webp
-│   ├── analysis-studio.webp
-│   ├── chess-academy-dashboard.webp
-│   ├── academy-curriculum.webp
-│   └── match-history.webp
+│   ├── landing-page.png
+│   ├── online-matchmaking.png
+│   ├── ai-settings.png
+│   ├── gameplay.png
+│   ├── analysis.png
+│   ├── replay.png
+│   └── themes.gif
+│
+├── public/
+│   └── assets/
 │
 ├── index.html
 ├── styles.css
@@ -628,150 +578,175 @@ knightfall-chess/
 └── README.md
 ```
 
-Additional static assets and engine resources are maintained in their respective project directories.
-
 ---
 
-# 💻 11. Installation & Local Setup
+# 💻 Run Locally
 
-Follow these steps to run Knightfall locally.
-
-## Prerequisites
+### Prerequisites
 
 - Node.js 20 or later.
 - npm.
 - Git.
-- A modern web browser.
+- Modern web browser.
 
-## Step 1 – Clone the Repository
+### 1. Clone the Repository
 
 ```bash
 git clone https://github.com/Loledproski/knightfall-chess.git
 ```
 
-## Step 2 – Navigate to the Project
+### 2. Navigate to the Project
 
 ```bash
 cd knightfall-chess
 ```
 
-## Step 3 – Install Dependencies
+### 3. Install Dependencies
 
 ```bash
 npm install
 ```
 
-## Step 4 – Start the Application
+### 4. Start the Application
 
 ```bash
 npm start
 ```
 
-## Step 5 – Open in Your Browser
-
-Visit:
+### 5. Open in Browser
 
 ```text
 http://localhost:3000
 ```
 
-## Available Commands
+### Available Commands
 
 | Command | Description |
 |---|---|
-| `npm start` | Start the application server |
+| `npm start` | Start the Node.js server |
 | `npm run dev` | Run the development server |
-| `npm run build` | Run JavaScript syntax checks |
-| `npm run lint` | Run configured JavaScript syntax checks |
-
-### Firebase Configuration
-
-Features requiring Google authentication and cloud match synchronization depend on the appropriate Firebase project configuration and Firestore security rules.
-
-Configure your Firebase project before testing these features in a separate local environment.
+| `npm run build` | Check application JavaScript syntax |
+| `npm run lint` | Run configured syntax checks |
 
 ---
 
-# 🔐 12. Security Considerations
+# 🔌 Application Routes
 
-Knightfall uses multiple components that require appropriate security configuration.
+### HTTP Routes
 
-- Firebase Authentication for account identity.
-- Firestore security rules for cloud data access.
-- Server-side validation for Academy assessments.
-- Input validation for multiplayer communication.
-- Sanitization of player profile information.
-- Controlled WebSocket connections.
+| Method | Endpoint | Purpose |
+|---|---|---|
+| GET | `/` | Home page |
+| GET | `/home` | Home workspace |
+| GET | `/play` | Play Arena |
+| GET | `/analysis` | Analysis Studio |
+| GET | `/academy` | Chess Academy |
+| POST | `/api/academy/validate-assessment` | Validate Academy assessments |
+
+### WebSocket
+
+```text
+/ws
+```
+
+The WebSocket server manages:
+
+- Public matchmaking.
+- Private room creation.
+- Private room joining.
+- Move synchronization.
+- Room synchronization.
+- Player reconnection.
+- Chat messages.
+- Draw offers and responses.
+- Rematch requests and responses.
+- Resignation.
+
+---
+
+# 🔐 Security
+
+Knightfall includes dedicated security rules and validation mechanisms.
+
+Security-related implementation includes:
+
+- Firestore security rules.
+- User-specific cloud records.
+- Authentication-based data access.
+- Assessment validation on the server.
+- Input validation.
+- Player profile sanitization.
 - Restricted application file serving.
 
 Never commit private credentials, service-account keys, or sensitive deployment secrets to a public repository.
 
 ---
 
-# 🚀 13. Future Roadmap
+# 🚀 Future Roadmap
 
-Knightfall will continue evolving with additional competitive, educational, and social features.
+Knightfall will continue evolving with additional competitive, educational and social capabilities.
 
 ### Competitive Chess
 
-- Elo-based rating system.
-- Ranked matchmaking.
+- Elo-based ranked matchmaking.
 - Global player leaderboards.
 - Tournament mode.
 - Spectator mode.
 
 ### Chess Education
 
-- Daily chess puzzles.
-- Advanced tactical exercises.
-- Opening explorer.
+- Dedicated tactical puzzle trainer.
+- Advanced opening explorer.
 - Endgame training.
+- Additional interactive lessons.
 - Personalized learning recommendations.
 
-### Social Experience
+### Social Features
 
 - Friends system.
-- Player profiles.
-- Expanded social interaction.
+- Expanded player profiles.
 - Community competitions.
 
 ### Platform Enhancements
 
 - Progressive Web App support.
 - Additional piece customization.
-- More board themes.
-- Further mobile optimizations.
+- Further mobile optimization.
 - Expanded cloud analytics.
 
 ---
 
-# 📜 14. License
+# 📜 License
 
-Knightfall Chess is licensed under the MIT License.
+This project is licensed under the MIT License.
 
-See the [LICENSE](LICENSE) file for more information.
+See [LICENSE](LICENSE) for details.
+
+**Stockfish Notice:** Stockfish and its distributed engine assets have their own licensing requirements. Refer to the bundled engine notices and upstream Stockfish licensing information before redistribution.
 
 ---
 
-# 🙏 15. Acknowledgements
+# 🙏 Acknowledgements
 
-Special thanks to the open-source technologies and projects that make Knightfall possible.
-
-- [Stockfish](https://stockfishchess.org/) – Powerful open-source chess engine.
+- [Stockfish](https://stockfishchess.org/) – Open-source chess engine.
 - [Firebase](https://firebase.google.com/) – Authentication and cloud services.
-- [Three.js](https://threejs.org/) – 3D graphics library.
-- [Node.js](https://nodejs.org/) – JavaScript runtime.
+- [Three.js](https://threejs.org/) – 3D graphics.
+- [Node.js](https://nodejs.org/) – Backend runtime.
 - [Render](https://render.com/) – Application hosting.
-- [GitHub](https://github.com/) – Version control and collaboration.
+- [GitHub](https://github.com/) – Source code management.
 
 ---
 
 <p align="center">
-  <b>♞ Made with passion by Harsh Mishra</b>
+  <b>♞ Knightfall Chess</b>
+  <br>
+  <i>Play the move. Know the story.</i>
   <br><br>
-  <a href="https://knightfall-chess.onrender.com">Play Knightfall Chess</a>
-  &nbsp; · &nbsp;
-  <a href="https://github.com/Loledproski/knightfall-chess">Explore on GitHub</a>
+  Built with ❤️ by <b>Harsh Mishra</b>
   <br><br>
-  ⭐ If you enjoyed Knightfall Chess, consider giving the repository a star!
+  <a href="https://knightfall-chess.onrender.com">Play Knightfall</a>
+  ·
+  <a href="https://github.com/Loledproski/knightfall-chess">GitHub Repository</a>
+  <br><br>
+  ⭐ If you enjoy Knightfall Chess, consider starring the repository!
 </p>
