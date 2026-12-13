@@ -1,0 +1,11 @@
+# AI Studio generated logs and temporary media
+.aistudio/artifacts/
+.aistudio/.tempmediaStorage/
+
+# Old local-only screenshots
+screenshots/ai-settings.png
+screenshots/analysis.png
+screenshots/gameplay.png
+screenshots/landing-page.png
+screenshots/online-matchmaking.png
+screenshots/replay.png
